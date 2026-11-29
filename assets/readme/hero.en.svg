@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-labelledby="hero-title hero-desc">
+  <title id="hero-title">MarkSI: a local-first Markdown desk</title>
+  <desc id="hero-desc">MarkSI icon and wordmark. One Markdown file switches between source, live preview, and reading view. Windows and Linux, MIT licensed, no account and no telemetry.</desc>
+
+  <defs>
+    <filter id="card-shadow" x="-12%" y="-12%" width="124%" height="132%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#232628" flood-opacity="0.07" />
+    </filter>
+  </defs>
+
+  <rect width="1200" height="420" fill="#FBFBFA" />
+  <rect x="0" y="419" width="1200" height="1" fill="#E4E2DD" />
+
+  <!-- icon tile -->
+  <rect x="64" y="70" width="84" height="84" rx="19" fill="#2F6F62" />
+  <text x="106" y="126" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="54" font-weight="700" fill="#F7F5EF">M</text>
+
+  <!-- wordmark -->
+  <text x="172" y="132" font-family="Georgia, 'Times New Roman', serif" font-size="74" font-weight="700" letter-spacing="-1.5" fill="#26282B">MarkSI</text>
+  <rect x="174" y="150" width="64" height="3" rx="1.5" fill="#2F6F62" />
+
+  <!-- value -->
+  <text x="64" y="216" font-family="'Segoe UI', system-ui, sans-serif" font-size="27" font-weight="600" fill="#26282B">A local-first Markdown desk</text>
+  <text x="64" y="250" font-family="'Segoe UI', system-ui, sans-serif" font-size="19" fill="#6F7378">Source, live preview, and reading view — one plain-text file.</text>
+
+  <!-- view pills -->
+  <g font-family="'Segoe UI', system-ui, sans-serif" font-size="15" fill="#26282B">
+    <rect x="64" y="290" width="104" height="34" rx="17" fill="#FFFFFF" stroke="#E4E2DD" />
+    <circle cx="82" cy="307" r="3.5" fill="#2F6F62" />
+    <text x="94" y="312">Source</text>
+
+    <rect x="180" y="290" width="136" height="34" rx="17" fill="#E5F1EE" stroke="#CBE3DD" />
+    <circle cx="198" cy="307" r="3.5" fill="#2F6F62" />
+    <text x="210" y="312" fill="#24594F">Live preview</text>
+
+    <rect x="328" y="290" width="112" height="34" rx="17" fill="#FFFFFF" stroke="#E4E2DD" />
+    <circle cx="346" cy="307" r="3.5" fill="#2F6F62" />
+    <text x="358" y="312">Reading</text>
+  </g>
+
+  <!-- meta -->
+  <g font-family="'Segoe UI', system-ui, sans-serif" font-size="16" fill="#6F7378">
+    <text x="64" y="376">Windows</text>
+    <circle cx="140" cy="371" r="2.5" fill="#C9C6BF" />
+    <text x="152" y="376">Linux</text>
+    <circle cx="198" cy="371" r="2.5" fill="#C9C6BF" />
+    <text x="210" y="376">MIT</text>
+    <circle cx="246" cy="371" r="2.5" fill="#C9C6BF" />
+    <text x="258" y="376">No account</text>
+    <circle cx="358" cy="371" r="2.5" fill="#C9C6BF" />
+    <text x="370" y="376">No telemetry</text>
+  </g>
+
+  <!-- markdown specimen -->
+  <g filter="url(#card-shadow)">
+    <rect x="700" y="52" width="436" height="316" rx="16" fill="#FFFFFF" stroke="#E4E2DD" />
+  </g>
+  <line x1="700" y1="96" x2="1136" y2="96" stroke="#EFEDE8" />
+  <rect x="724" y="66" width="32" height="20" rx="5" fill="#E5F1EE" />
+  <text x="740" y="80" text-anchor="middle" font-family="'Cascadia Code', Consolas, monospace" font-size="11" font-weight="600" fill="#2F6F62">MD</text>
+  <text x="768" y="81" font-family="'Cascadia Code', Consolas, monospace" font-size="13" fill="#6F7378">guide.md</text>
+  <text x="1108" y="81" text-anchor="end" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#9B9FA4">UTF-8</text>
+
+  <g font-family="'Segoe UI', system-ui, sans-serif">
+    <text x="736" y="142" font-family="'Cascadia Code', Consolas, monospace" font-size="21" fill="#2F6F62">#</text>
+    <text x="772" y="142" font-size="21" font-weight="700" fill="#26282B">Finish the document locally</text>
+
+    <text x="736" y="192" font-family="'Cascadia Code', Consolas, monospace" font-size="17" fill="#2F6F62">##</text>
+    <text x="772" y="192" font-size="18" font-weight="600" fill="#26282B">Three views</text>
+
+    <text x="736" y="238" font-family="'Cascadia Code', Consolas, monospace" font-size="16" fill="#2F6F62">-</text>
+    <text x="754" y="238" font-family="'Cascadia Code', Consolas, monospace" font-size="15" fill="#587A44">[x]</text>
+    <text x="790" y="238" font-size="16" fill="#26282B">Source</text>
+
+    <text x="736" y="274" font-family="'Cascadia Code', Consolas, monospace" font-size="16" fill="#2F6F62">-</text>
+    <text x="754" y="274" font-family="'Cascadia Code', Consolas, monospace" font-size="15" fill="#587A44">[x]</text>
+    <text x="790" y="274" font-size="16" fill="#26282B">Live preview</text>
+
+    <text x="736" y="310" font-family="'Cascadia Code', Consolas, monospace" font-size="16" fill="#2F6F62">-</text>
+    <text x="754" y="310" font-family="'Cascadia Code', Consolas, monospace" font-size="15" fill="#9B9FA4">[ ]</text>
+    <text x="790" y="310" font-size="16" fill="#26282B">Reading view</text>
+  </g>
+
+  <rect x="888" y="293" width="8" height="21" rx="1" fill="#2F6F62" />
+</svg>
