@@ -1,574 +1,206 @@
-# MarkSI UI specification (M4/M5)
+# MarkSI UI specification (0.73 GPUI Native Studio)
 
 ## Layout
 
 ```text
-┌──────────────────────────────────────────────────────────────┐
-│ ☰  MarkSI          document.md                  ◐   ─  □  ✕  │ 38px
-├───────────────┬──────────────────────────────────────────────┤
-│ Files Outline │                                              │
-│ Search        │          # Heading                           │
-│               │          paragraph text                      │
-│  workspace    │          (max 860px, centered)               │
-│  / file tree  │                                              │
-│               │                                              │
-│               │                                              │
-├───────────────┴──────────────────────────────────────────────┤
-│ Markdown · UTF-8 · LF          1,234 words · 5,678 chars     │ 30px
-└──────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ [MarkSI] File Edit Paragraph Format View Themes Help                    │
+│          ws › note.md  [Source|Live Preview|Reading]  Split ⌘P ◐ Exp ⚙ │ 40px
+├─────────────────────────────────────────────────────────────────────────┤
+│ [● README.md ×] [Design.md ×] [+]                                       │ 34px
+├────────────────────┬────────────────────────────────────────────────────┤
+│ Files Outl Srch    │              (Floating Selection Bubble)           │
+│ Links Gallery      │                                                    │
+│ ────────────────── │              # Heading                             │
+│  workspace /       │              paragraph text                        │
+│  outline /         │              [Visual Editable GFM Table]           │
+│  search /          │              (max 860px centered; optional Split)  │
+│  backlinks & tags /│                                                    │
+│  image gallery     │              (/ Slash · [[ Wiki · # Tag · : Emoji) │
+│  270px  [−] [+]    │                                                    │
+├────────────────────┴────────────────────────────────────────────────────┤
+│ ◧ UTF-8 LF Saved   [Toast]       1,234 words · 5,678 chars · ~4m Ln,Col │ 28px
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-- Title bar: 38px, custom drag region, hamburger, wordmark, document title,
-  theme toggle, window controls.
-- Sidebar: 270px default, resizable later; tabs Files / Outline / Search. Below
-  760px the sidebar overlays the document area and the editor, reading view, and
-  preview shift right by the sidebar width so content stays clear of it.
-- Editor: centered column, max-width 860px; the writing surface is quiet.
-- Status bar: 30px; document facts on the left, counts on the right.
-- No permanent toolbar. Formatting and export live in the overlay menu,
-  keyboard shortcuts, and the status bar.
-- Overlays use a dimmed scrim and a centered surface with a strong title,
-  keyboard dismissal, and no nested chrome. Preferences use grouped rows;
-  quick open uses a single search field plus a keyboard-navigable result list;
-  draft recovery uses a read-only preview and two explicit actions.
+- **Title bar (40px)**: left brand pill (`MarkSI`, toggles sidebar) + 1-click
+  7-category menu bar (`File`, `Edit`, `Paragraph`, `Format`, `View`, `Themes`,
+  `Help`); center workspace breadcrumb + 3-mode segmented pill (`Source` /
+  `Live Preview` / `Reading`); right quick actions (`Split`, `⌘P` Command
+  Palette, theme cycle, `Export`, `⚙` Preferences).
+- **Tab bar (34px)**: open document tabs with active highlight, secondary split
+  indicator, pin dot, unsaved accent dot, middle-click close, `×` close button,
+  and `+` new tab button.
+- **Resizable 5-mode sidebar (default 270px, range 180–520px)**: top segmented
+  icon rail switching `Files`, `Outline`, `Search`, `Links` (Knowledge Graph),
+  and `Gallery`, plus a bottom width stepper (`−` / `+` in 24px increments).
+- **Editor canvas**: centered reading/writing column (default `860px`, range
+  `680–1100px`), optional side-by-side Split View (`Ctrl+\`), inline WYSIWYG
+  editable GFM table cards, floating selection bubble toolbar, and anchored
+  completion popups.
+- **Status bar (28px)**: left sidebar toggle, clickable encoding switcher
+  (`UTF-8` / `GB18030` / `UTF-16LE`), clickable EOL toggle (`LF` / `CRLF`),
+  Saved/Unsaved indicator, transient status toast; right writing-mode badges
+  (`Focus`, `Typewriter`, `Read-Only`), selection/document word & character
+  counts with estimated reading minutes, `Ln X, Col Y`, and clickable zoom %
+  reset.
+- **Modals**: centered elevated cards over a dimmed scrim with Escape
+  dismissal (`Command Palette / Quick Open`, `Export`, `Preferences`, `Local
+  History`, `Image Lightbox`, `About`).
 
-## Visual language
+## Visual language and theme tokens
 
-MarkSI uses a content-first, quiet information architecture. Its palette,
-iconography, spacing, and motion are designed for this project.
+MarkSI 0.73 ships five built-in theme modes (`System`, `Warm Paper Light`,
+`Blue-Graphite Dark`, `Sepia Paper`, `High Contrast`) defined in
+`crates/marksi-app/src/theme.rs`, plus typed JSON custom theme palettes.
 
-### Tokens
+| Token | Warm Paper Light | Blue-Graphite Dark | Sepia Paper | High Contrast |
+|---|---|---|---|---|
+| `bg` | `#FAF8F5` | `#14161A` | `#F5EEDC` | `#0A0A0A` |
+| `bg_elevated` | `#FFFFFF` | `#1C2027` | `#FBF6E8` | `#141414` |
+| `sidebar_bg` | `#F3EFEA` | `#101216` | `#EDE3CC` | `#000000` |
+| `titlebar_bg` | `#F6F3EE` | `#111318` | `#F0E7D2` | `#050505` |
+| `fg` | `#1C1B18` | `#E6E8EC` | `#2F261D` | `#FFFFFF` |
+| `fg_muted` | `#6E6A63` | `#949CA8` | `#705D49` | `#C8C8C8` |
+| `border` | `#E2DCD2` | `#262C37` | `#D8C9AA` | `#6A6A6A` |
+| `accent` | `#C25E00` | `#E08A3C` | `#9A5B13` | `#FFD452` |
+| `accent_soft` | `#F7E8D8` | `#2C241B` | `#EBD9BA` | `#332B10` |
+| `selection` | `#F2D9BF` | `#3B2E1E` | `#E4CCA4` | `#4D4016` |
+| `danger` | `#B83B32` | `#F0746A` | `#A8382F` | `#FF7A70` |
+| `code_bg` | `#F1ECE4` | `#1A1E26` | `#EBE1C9` | `#161616` |
 
-| Token | Light | Dark |
+- **System mode**: follows GPUI `WindowAppearance` (`Dark` / `VibrantDark` →
+  Blue-Graphite Dark; otherwise Warm Paper Light).
+- **Custom themes**: typed JSON palettes (`CustomThemePalette`) loaded from the
+  user app-data `themes/` folder (up to 48 files, 256 KB max, strict hex
+  validation); legacy `.css` files only import literal `--token: #RRGGBB`
+  declarations.
+- **Typography**: native system UI & CJK sans-serif (`Segoe UI`, Microsoft
+  YaHei / JhengHei, Noto Sans CJK, PingFang, DejaVu Sans), default `16px`
+  editor text (range `14–22px`), monospace code (`Cascadia Code`, `JetBrains
+  Mono`, Consolas), embedded STIX Two Math OpenType font for LaTeX formulas.
+- **Interface localization**: `简体中文` (`zh-Hans`), `繁體中文` (`zh-Hant`),
+  and `English` (`en`). First run follows the system locale and switches
+  immediately without restarting.
+- **Interface zoom**: `80%–160%` in `10%` steps (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`,
+  or click the status bar zoom % to reset to `100%`).
+
+## Keyboard shortcuts
+
+Shortcuts are defined in `crates/marksi-app/src/actions.rs` (`Ctrl` on
+Windows/Linux, `Cmd` on macOS):
+
+| Scope | Shortcut | Action |
 |---|---|---|
-| `--bg` | `#fbfbfa` | `#1d2024` |
-| `--bg-elevated` | `#ffffff` | `#252930` |
-| `--sidebar-bg` | `#f3f2ef` | `#191c20` |
-| `--fg` | `#26282b` | `#e7e9ec` |
-| `--fg-muted` | `#6f7378` | `#9aa0a8` |
-| `--border` | `#e4e2dd` | `#30353c` |
-| `--accent` | `#2f6f62` | `#78c6b5` |
-| `--accent-soft` | `#e5f1ee` | `#1f3b36` |
-| `--selection` | `#cfe7e2` | `#2e5a52` |
-| `--danger` | `#b8473d` | `#f08a80` |
-
-Typography:
-
-- UI: `Segoe UI Variable`, `Segoe UI`, Microsoft YaHei UI, Microsoft JhengHei
-  UI, Noto Sans CJK SC/TC, PingFang SC/TC, system-ui, sans-serif.
-- Editor: same family, 16px by default, line-height 1.7. The preference range
-  is 14–22px.
-- Interface language: Simplified Chinese (`zh-Hans`), Traditional Chinese
-  (`zh-Hant`), and English are available. A fresh install follows the first
-  supported system locale and falls back to Simplified Chinese; after that the
-  saved preference wins. The preference applies immediately to menus, dialogs,
-  sidebar, status bar, editor search, dates, and numbers. Legacy `zh-CN` and
-  `zh-TW` values map to the script codes.
-- Windows packages: the NSIS `setup.exe` is the recommended single installer.
-  It contains English, Simplified Chinese, and Traditional Chinese installer
-  translations and selects the operating-system language automatically. The
-  MSI is the enterprise deployment package; its WiX installer UI is `en-US`,
-  which does not limit the application's three-language interface. The MSI
-  filename is language-neutral (`MarkSI_<version>_x64.msi`), so it does not
-  imply an English-only application. Both installers use the per-machine
-  `Program Files\MarkSI` location, request administrator rights, and use branded
-  header/sidebar/banner/dialog art with publisher/homepage/copyright metadata;
-  the installer license page keeps the repository's MIT `LICENSE` unchanged.
-- Installer art keeps wizard text clear: NSIS has no header or uninstaller
-  header image slots, so license/install/uninstall titles use the full width.
-  Its 164×314 sidebar contains the mark and a large wordmark without small
-  print. The WiX 493×58 banner has no logo, only a bottom accent rule, and the
-  493×312 welcome/finish dialog contains a single logo in the left blank area,
-  with the right side free for wizard text. The `.msi` file itself keeps the
-  Windows Installer shell icon; shortcuts and Apps & Features use the product
-  icon.
-- Writing column: 860px by default. The preference range is 680–1100px.
-- Interface zoom: 100% by default. The preference range is 80%–160% in 10%
-  steps and scales the whole application surface.
-- Code: `Cascadia Code`, `JetBrains Mono`, Consolas, monospace, 13.5px.
-
-Spacing: 4 / 8 / 12 / 16 / 24 / 32. Radii: 6 / 10 / 14. Motion: 150–220ms
-ease-out; honor `prefers-reduced-motion`.
+| Studio | `Ctrl+N` / `Ctrl+W` | New tab / Close tab |
+| Studio | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next tab / Previous tab |
+| Studio | `Ctrl+O` / `Ctrl+Shift+O` | Open file / Open folder |
+| Studio | `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
+| Studio | `Ctrl+/` / `Ctrl+Shift+M` | Cycle view mode / Reading mode |
+| Studio | `Ctrl+\` | Toggle Split View |
+| Studio | `Ctrl+Shift+B` | Toggle sidebar |
+| Studio | `F8` / `F9` / `Ctrl+Alt+R` | Focus / Typewriter / Read-only mode |
+| Studio | `Ctrl+Shift+P` / `Ctrl+P` | Command Palette / Quick Open |
+| Studio | `Ctrl+F` / `Ctrl+H` / `Ctrl+Shift+F` | Find / Replace / Workspace Search |
+| Studio | `Ctrl+Shift+G` / `Ctrl+Shift+K` | Open Gallery / Open Knowledge panel |
+| Studio | `Ctrl+,` / `Ctrl+Shift+E` | Preferences / Export dialog |
+| Studio | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / Zoom out / Reset 100% |
+| Studio | `Escape` | Dismiss active menu, modal, prompt, or cell edit |
+| Editor | `Ctrl+B` / `Ctrl+I` / `Ctrl+E` / `Ctrl+K` | Bold / Italic / Inline Code / Link |
+| Editor | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Heading 1 / Heading 2 / Heading 3 |
+| Editor | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) | Undo / Redo |
+| Editor | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` | Copy / Cut / Smart Paste / Select All |
 
 ## Interaction rules
 
-- `Ctrl+N`: new document.
-- `Ctrl+O`: open file.
-- `Ctrl+Shift+O`: open folder.
-- `Ctrl+S`: save.
-- `Ctrl+Shift+S`: save as.
-- Saving a new document suggests its first level-one heading as the filename,
-  with invalid filesystem characters replaced and a `.md` extension added when
-  needed. If the document has no level-one heading, the existing
-  `未命名.md` / `Untitled.md` name is kept. Existing documents keep their
-  current filename in Save As.
-- `Ctrl+F`: find panel.
-- `Ctrl+H`: find and replace.
-- `Ctrl+P`: quick open across recent files and the workspace.
-- `Ctrl+Shift+F`: focus workspace search.
-- `Ctrl+,`: open preferences.
-- `Ctrl+Shift+B`: toggle the sidebar.
-- `Ctrl+/`: toggle source and editable live preview.
-- View > Reading view opens the fully rendered, read-only surface. The status
-  bar returns to source from reading mode.
-- `Ctrl+B` / `Ctrl+I` / `Ctrl+K`: bold / italic / link.
-- `Ctrl+Shift+I`: insert a local image.
-- `Ctrl+Alt+F` / `Ctrl+Alt+T` / `Ctrl+Alt+R`: focus / typewriter /
-  read-only mode.
-- `Ctrl+Alt+C` / `Ctrl+Alt+H` / `Ctrl+Alt+P`: copy the document as Markdown /
-  HTML / plain text.
-- `Ctrl+=` / `Ctrl+-` / `Ctrl+0`: zoom the interface in, out, or reset to
-  100%.
-- Hamburger reveals a compact single-row menu bar. File takes over the hamburger’s
-  position, followed by Edit, Format, View, and Help; the hamburger is hidden
-  while the bar is open. The category row is the only thing shown on first
-  click; clicking a category opens its dropdown, and moving across categories
-  switches the dropdown while it is open. Clicking blank space closes the bar
-  and restores the hamburger. Escape also closes it. Export, Preferences, and
-  Quit MarkSI are File items; Edit contains the copy actions. The menu has no
-  per-dropdown footer. Help contains Check for updates and About MarkSI. About
-  keeps only its top-right close button, shows the GitHub project and issue
-  links, and performs no network request when opened.
-- Native title bar is off by default. When enabled, the custom minimize,
-  maximize, and close controls disappear, the custom drag region is removed, and
-  the operating system frame supplies those controls and Snap Layouts where
-  available. The native title follows the document name and unsaved marker.
-- File > New window (`Ctrl+Shift+N`) opens an independent editor with an empty
-  document. Each window keeps its own recovery draft; the main window keeps
-  session restore and window-frame memory. Closing a dirty secondary window asks
-  before discarding unsaved changes.
-- Launching MarkSI again focuses the running main window instead of creating a
-  second application instance. If the new launch carried a supported file path,
-  the running window opens that file after the normal unsaved-change guard; the
-  second process exits without showing a window.
-- Sidebar tabs are keyboard reachable and preserve state. An empty workspace
-  shows four actions above Recent files: Open file, Open folder, Quick open,
-  and New document. There is no footer action row.
-- Preferences > Files can switch the workspace tree to a flat list. The flat
-  list recursively shows supported files with relative paths and no folder
-  rows; it is off by default and does not alter tree expansion state.
-- Supported workspace files expose a keyboard-focusable action button. Its menu
-  offers Rename, Duplicate, Move to folder, and Delete. Rename and move use a
-  small form dialog, duplicate confirms the copy, and delete requires an
-  explicit destructive confirmation that also warns when the open document will
-  close. These overlays use the shared modal scrim and close with Escape.
-- The Files tab shows a Pinned section above the workspace when entries exist.
-  Each pinned row opens a file or folder and reveals an unpin button on hover.
-  Row menus include Pin to sidebar for files and folders and Unpin when already
-  pinned.
-- Preferences > Keyboard shortcuts groups commands with a key badge and Change
-  button. Recording shows the pending keys in the badge; Escape cancels,
-  Backspace/Delete unbinds, conflicts show an inline error, and Reset shortcuts
-  restores defaults.
-- Preferences > Appearance offers System, Light, Dark, Sepia, and High contrast
-  in a compact select. The title-bar toggle always switches to the opposite
-  resolved light/dark family, leaving System mode when used. System follows the
-  OS preference without a restart.
-- Preferences > Appearance selects Automatic, Left to right, or Right to left
-  document direction. Automatic follows the first strong character after front
-  matter; the editor and reading view stay in sync, while code, Mermaid, and
-  math remain LTR. The interface itself stays LTR.
-- Preferences > Files can remember the window size and position. Saved bounds
-  are validated against the current monitors; offscreen windows return to the
-  nearest work area, and disabled memory clears the stored frame.
-- While an IME is composing, application shortcuts are ignored and MarkSI does
-  not auto-pair Markdown markers, convert quotes, or open emoji suggestions.
-  Committed candidate text and Chinese punctuation appear exactly once.
-- A skip link is the first app element and appears on focus; activating it
-  focuses the editor. Sidebar tabs use arrow keys with manual activation, dialogs
-  trap Tab and restore focus on close, and reduced-motion preferences remove
-  transitions.
-- Preferences > Appearance can pick a local CSS theme from the app data themes
-  folder, reload the list, or open the folder. Applying a theme is immediate and
-  a missing file removes the injected style.
-- Preferences > Advanced expands a JSON editor seeded from the current settings,
-  with Apply JSON, Copy JSON, and Reload current. Invalid JSON shows an inline
-  error; ignored fields are listed as warnings and the accepted fields still
-  apply.
-- Preferences > Files can restore the last document and workspace at startup.
-  Only paths and the view mode are stored; a recovered draft or command-line
-  file takes precedence.
-- Documents over 500,000 characters show a Large file mode badge in the status
-  bar and use the Source label while live-preview decorations are off.
-  Preferences > Editor can disable large-file optimizations. Opening reading
-  view first shows a centered confirmation card with the character count,
-  Render reading view, and Back to source; print and PNG export render the full
-  view without the card.
-- File > Reopen with encoding opens a radio list of supported encodings, with
-  the current encoding marked and a warning when the document is dirty. The
-  action decodes only; saving remains a separate user action.
-- File > Local history opens a two-pane dialog: saved versions on the left,
-  a read-only preview and restore/delete actions on the right. Clearing requires
-  a second confirmation. The footer states that snapshots stay in the local app
-  data folder and are never uploaded.
-- Recent rows keep their remove `×` hidden until the row is hovered or the
-  button receives keyboard focus. The button removes only that row. File >
-  Clear recent files removes the entire list and leaves the empty-state copy.
-- MarkSI boots directly into the editable live-preview surface. There is no
-  full-screen welcome page; an empty document shows the editor prompt and is
-  ready for typing immediately.
-- New document clears the editor, focuses the blank editor, and shows a
-  confirmation toast so the transition is unambiguous.
-- About displays the product version, starting at `0.01`. Each bug-fix or
-  feature release increments it by exactly `0.01`; versions never skip.
-- About includes a collapsed Third-party notices section. Expanding it shows the
-  generated dependency inventory and license texts in a scrollable monospace
-  panel; opening About performs no network request.
-- Preferences > Updates can enable automatic update checks. When enabled, the
-  app checks the fixed GitHub Releases API at most once every 24 hours after
-  startup, shows a non-modal notice, and never sends document data. Help >
-  Check for updates is always available and opens a compact dialog with the
-  current/latest version, release notes, and a GitHub download action. Update
-  checks are disabled by default.
-- Unsaved changes are always visible via a dot next to the title.
-- The initial empty untitled document uses the normal editor surface; typing,
-  opening a file, or choosing New document replaces the empty state directly.
-- Preferences apply immediately and are persisted locally. Reset restores the
-  documented defaults.
-- Recovery is always user-confirmed: MarkSI never silently overwrites an
-  unsaved buffer at startup.
-- A clean document reloads when its file changes externally; a dirty document
-  keeps local edits and raises a conflict toast.
-- Toast messages are transient, non-blocking, and never contain document text.
+### Unified 3-mode views
 
-## View modes
+- New and opened documents start in `Live Preview`.
+- Switching among `Source`, `Live Preview`, and `Reading` via the title-bar
+  pill or `Ctrl+/` preserves `scroll_anchor_line` and never rewrites the
+  canonical Rope buffer.
+- `Live Preview` renders headings, quotes, callouts, lists, task checkboxes,
+  code cards, math, Mermaid diagrams, and WYSIWYG editable tables inline while
+  keeping the active line directly editable.
+- `Reading` presents a clean, read-only typographic surface with pure-Rust
+  rendered math, Mermaid diagrams, syntax-highlighted code, and callouts.
 
-- Opened documents and new blank documents start in live preview.
-- Source mode always shows the canonical Markdown source.
-- Live preview keeps the same CodeMirror editing surface. Formatting
-  punctuation (`#`, emphasis marks, link destinations, and inline-code ticks)
-  is hidden on inactive lines; the active line reveals its source markers.
-  Editing, selections, undo history, find/replace, and save operate on the
-  original Markdown text.
-- Reading view renders the full sanitized document with images, tables, code
-  fences, Mermaid diagrams, and math. It is read-only; the status bar returns
-  to source, and the View menu can open it from any mode.
-- Reading-view fenced code blocks show a localized copy button in the language
-  header. It copies the highlighted code without fences, briefly shows a copied
-  state, and disables itself for empty blocks. The control is omitted from
-  print, PNG capture, and exported HTML.
-- Live preview is intentionally text-first: rendering complex blocks inline is
-  an ongoing M7 polish area, while the reading view remains the complete
-  rendered representation. Local images on inactive lines already render
-  inline; clicking one moves the caret to its Markdown source line. ATX and
-  Setext headings on inactive lines use the reading view's size and weight
-  hierarchy, while the active heading line returns to literal source. Block
-  quotes on inactive lines hide their `>` markers and show an accent rule,
-  subtle background, and nested indentation. Horizontal rules render as a
-  centered divider until the line is activated. Fenced code blocks on inactive
-  lines show a card surface and language badge while hiding their fences;
-  clicking the badge reveals the source. A copy button beside the badge writes
-  the fenced code to the clipboard and briefly shows a copied state without
-  revealing the source. Top-level tables on inactive lines
-  render as read-only tables with header styling, alignment, striping, and
-  inline cell formatting; clicking a table or placing the caret on one of its
-  lines reveals its Markdown source. Tables inside code fences, quotes, or list
-  items stay literal. Leading YAML front matter on inactive lines renders as a
-  compact card with a YAML badge and metadata rows; clicking it reveals the
-  original YAML, and its delimiters never become headings or dividers. Inline
-  `$...$` and whole-line display `$$...$$` math on inactive lines render with
-  KaTeX; clicking the formula or placing the caret on its line reveals the
-  delimiters. Math inside code, front matter, URLs, and HTML stays literal.
-  Top-level `mermaid` fences on inactive lines render as sanitized diagrams in a
-  bordered card; clicking the diagram or placing the caret inside the fence
-  reveals the original source. The card header shows a Mermaid label and a
-  localized copy-source button that writes the fence content without revealing
-  or rewriting it. In reading view, the collapsed source disclosure is localized
-  and carries the same copy action; copying does not expand it. Other languages
-  and nested fences keep their code cards. Top-level GitHub alert quotes render
-  with a per-kind accent,
-  background, and title label; clicking the label or activating its line reveals
-  the `[!NOTE]`-style marker. Link text keeps its accent underline; Ctrl+Click
-  opens `http:`, `https:`, and `mailto:` targets externally and jumps fragment
-  links to their matching headings, while a plain click still edits. Inactive
-  footnote references render as superscript badges; Ctrl+Click jumps to the
-  matching definition, and a plain click reveals the source marker. Relative
-  links to saved Markdown or text documents open in MarkSI from both previews;
-  a `#heading` fragment jumps to the matching heading in the opened document.
-  Absolute paths, unsupported extensions, and unsafe schemes show an explanatory
-  message instead. Inactive unordered list markers render as accent bullets,
-  ordered lists renumber from their first source number with `.`/`)` delimiters
-  preserved, and task checkboxes stay visible. GFM
-  task
-  markers on inactive
-  lines render as checkboxes; clicking one or pressing Space/Enter rewrites
-  `[ ]` or `[x]` in place. Remote images stay inert placeholders until remote
-  loading is enabled, and images, task markers, quote markers, rules, code
-  fences, or heading-like text inside code fences remain literal text.
+### WYSIWYG visual editable GFM tables
 
-## Writing modes
+- Top-level GFM tables render as interactive bordered grids with a compact
+  header bar displaying table dimensions (`rows×cols`) and `+Row`, `−Row`,
+  `+Col`, `−Col` controls.
+- Clicking any header or body cell activates inline editing (`accent_soft`
+  highlight); Escape cancels cell editing.
+- Each column header includes an alignment toggle cycling `≡` (none) → `⇤`
+  (left) → `⇔` (center) → `⇥` (right).
+- Every edit writes CJK display-width-aligned GFM pipe Markdown back into the
+  canonical buffer as a single undoable transaction (`Ctrl+Z` / `Ctrl+Y`).
 
-- Focus mode dims every line outside the current blank-line-delimited block.
-  The active block stays at full contrast, including when it is a heading,
-  list, quote, or code fence.
-- Typewriter mode keeps the active line near the vertical center of the editor
-  after cursor movement and typing. It does not add artificial whitespace or
-  alter the document.
-- Focus and typewriter affect the source editor only. They can be combined and
-  are available from View, Preferences > Writing, and the keyboard.
-- Read-only mode disables text input, formatting commands, and every image
-  insertion path. Selection, find/replace, copy, export, and print remain
-  available. The View items and Preferences show the current state, formatting
-  items are disabled, and the status bar displays a Read only badge.
-- Writing modes are persisted with the other preferences and restore on the
-  next launch.
+### Overlays: Slash commands, completions, and selection bubble
 
-## Markdown strictness
+- **Floating Selection Bubble Toolbar**: selecting text in an editable view
+  shows a compact floating bar with 1-click `B`, `I`, `S`, `</>`, `==`, `$$`,
+  `🔗`, and `[[]]` buttons (suppressed in read-only mode and inside literal
+  code contexts).
+- **Completion popup**: typing `/` at line start opens the 17-item bilingual
+  Slash Command menu; typing `[[` autocompletes workspace notes; typing `#`
+  autocompletes workspace tags; typing `:` followed by 2+ characters offers
+  emoji shortcodes. All popups stay suppressed inside code fences, inline code,
+  YAML front matter, and active IME composition.
 
-- Strict mode is on by default and requires whitespace after ATX heading
-  markers (`### Title`). It can be disabled in Preferences > Markdown.
-- With strict mode off, compact headings such as `###Title` render as headings
-  in reading view, export, copy, and the outline. Under-indented nested list
-  markers and continuation text are padded to the parent content indent, and
-  list markers inside blockquotes are normalized recursively.
-- Lax normalization covers continuation paragraphs before and after blank
-  lines, CRLF input, and single- or multi-level blockquotes. Tab-indented list
-  lines are left as written.
-- Fenced code, front matter, and indented code keep their literal markers in
-  both modes. The canonical Markdown source is never rewritten.
+### 5-mode sidebar
 
-## Raw HTML
+- **Files**: workspace header with `+📄` New Note, `+📁` New Folder, `⊢`/`≡`
+  Tree/Flat toggle, and `📂` Open Folder; inline prompt bar for creating and
+  renaming; per-file `✎` Rename, `⧉` Duplicate, and `🗑` Move to OS Recycle Bin
+  actions.
+- **Outline**: indented heading tree highlighting the heading matching the
+  current `scroll_anchor_line`, with right-aligned section word counts (`Nw`)
+  and 1-click line jump.
+- **Search**: live Unicode-safe workspace full-text search with file path,
+  line/column, and highlighted line preview; clicking a match opens the file
+  and jumps to the line.
+- **Knowledge (`Links`)**: three stacked sections—**Linked Mentions** (clickable
+  backlinks jumping directly to source line), **Unlinked Mentions** (with
+  1-click `Link` button converting plain text into `[[Note]]`), and
+  **Hierarchical `#tag/subtag` Tree** with per-tag note counts.
+- **Gallery**: shows total asset count, refresh (`↻`), batch Orphan cleanup
+  (`🗑 N` moving unreferenced images to OS Recycle Bin), `All` / `In Note` /
+  `Orphans (N)` filter pills, and image cards displaying thumbnail, filename,
+  reference count or `Orphan` badge, pixel dimensions (`W×H`), size in KB,
+  1-click `Insert` Markdown, and `✎` link-rewriting Rename. Clicking a
+  thumbnail opens the **Image Lightbox** (`50%–250%` zoom, `1:1` reset,
+  `Copy Markdown`, `Reveal` in OS file manager).
 
-- Raw HTML is off by default. In preview, export, print, and copy it stays
-  escaped text and can never execute.
-- Preferences > Markdown can enable raw HTML preview. A strict sanitizer runs
-  on user HTML before the normal renderer and keeps only safe structural and
-  inline tags such as headings, lists, tables, details, emphasis, code, and
-  links.
-- Scripts, styles, images, forms, embedded content, classes, ids, inline
-  styles, and event handlers are removed. Links keep only safe protocols and
-  open only when the user clicks them. App-generated code, image, table, math,
-  and Mermaid markup is unaffected.
+### Dialogs
 
-## Typing assistance
+- **Command Palette / Quick Open**: single fuzzy filter input executing studio
+  commands (views, split, sidebar tabs, themes, exports) or jumping directly to
+  workspace notes.
+- **Export dialog**: format picker (`Standalone HTML5 (CSP + SVG)`, `Paginated
+  Native PDF 1.7`, `High-DPI Long PNG Image`, `Word (.docx via Pandoc)`,
+  `EPUB E-Book (via Pandoc)`, `LaTeX (.tex via Pandoc)`), profile presets
+  (`Document`, `Print (A4 + Page #)`, `Minimal`), and native save dialog.
+- **Preferences dialog**: four tabs—`Appearance` (5 theme modes + custom JSON
+  themes + font size stepper), `Editor` (auto-pair, CJK smart punctuation,
+  Source line numbers, strict CommonMark/GFM mode), `Security & Tools` (opt-in
+  SSRF-hardened remote HTTPS images toggle + machine-local `TrustedToolsConfig`
+  display), and `Language` (`简体中文`, `繁體中文`, `English`).
+- **Local History dialog**: browse SHA-256 path-keyed snapshots, preview
+  content, restore into the editor buffer as an unsaved change, delete, or
+  clear.
+- **About dialog**: displays `MarkSI v<version>`, pure-Rust + GPUI + MIT
+  summary, and on-demand `Check for Updates` (zero network traffic on open).
 
-- Auto pair closes `()`, `[]`, `{}`, quotes, and the Markdown markers `*`, `_`,
-  `~`, `=`, `$`, and `` ` ``. Typing the same marker again promotes an empty
-  single pair to a double pair, which makes `**bold**` and `~~strike~~` quick.
-  Typing immediately before an existing closing run moves over it instead of
-  duplicating it.
-- Auto pair leaves block-leading markers alone. A line that starts with `*`, `-`,
-  `_`, `=`, `$`, or a backtick keeps the literal marker so lists, rules, setext
-  headings, fences, and display math can be typed normally. Inside code, link
-  destinations, and front matter, marker pairing is suppressed.
-- Smart punctuation is an opt-in preference and is off by default so Markdown
-  syntax remains literal unless the writer asks for typographic input. When
-  enabled it produces curly quotes, apostrophes, en/em dashes (`--`/`---`), and
-  ellipses (`...`). It skips code, incomplete and complete link destinations and
-  titles, YAML front matter, indented code, and line-leading dash syntax.
-- Emoji autocomplete offers a curated set of common GitHub-style aliases after
-  `:`. Accepting a suggestion replaces the alias with its Unicode emoji. The
-  popup is suppressed in code, link destinations, and front matter; the
-  preference can turn it off without affecting the rest of the editor.
-- The three typing preferences apply immediately through editor compartments
-  and persist locally.
+## Windows installer presentation
 
-## Interface zoom
-
-- View > Zoom in, Zoom out, and Actual size mirror `Ctrl+=`, `Ctrl+-`, and
-  `Ctrl+0`. The menu items disable at the 80% and 160% bounds, and Actual size
-  disables at 100%.
-- View > Toggle fullscreen uses the native window state and a fixed F11 shortcut;
-  Always on top shows a check mark while the native flag is active.
-- Preferences > Appearance exposes the same range as a slider. Zoom affects the
-  whole window rather than only editor text; editor text size and writing-column
-  width remain separate preferences.
-- On Tauri the WebView zoom API is used; if it is unavailable, the frontend
-  falls back to a CSS scale. The selected level persists across launches.
-
-## Copy actions
-
-- Edit > Copy copies the whole document, not just the current selection.
-- Copy as Markdown writes the canonical source with platform-native line
-  endings. Copy as plain text keeps headings, paragraphs, lists, tables, task
-  state, blockquotes, code, alerts, and rendered math while omitting editor and
-  preview labels such as footnote backreferences.
-- Copy as HTML writes rich HTML derived from the same sanitized renderer used by
-  preview and export, including MathML and document-relative image paths. If
-  the WebView cannot write rich clipboard data, MarkSI falls back to selecting
-  a hidden rendered copy and finally to copying the HTML source.
-- Each action confirms success with a transient toast. Clipboard HTML follows
-  the raw HTML preference and never fetches remote assets beyond the normal
-  renderer.
-
-## Export
-
-- File > Export... opens a compact dialog with Document, Print, Minimal, and
-  Custom profiles. Choosing a preset fills the controls; editing any control
-  switches the profile to Custom and persists the resulting options.
-- Front matter controls whether YAML metadata supplies the HTML title, whether
-  author/description/keywords meta tags are emitted, and whether a sanitized
-  metadata panel appears above the exported body. Metadata values are escaped;
-  front matter itself is never rendered as document content.
-- Page setup controls paper size, orientation, margins, and optional header and
-  footer templates. Templates accept `{title}`, `{page}`, and `{pages}`. The
-  dialog shows the token help inline.
-- Export HTML writes a standalone file through the native save dialog. Print /
-  PDF switches to reading view, injects the same `@page` rules, waits for
-  Mermaid rendering, and opens the system print dialog.
-- Image (PNG)... in the File menu switches to reading view, waits for images,
-  fonts, and Mermaid, then captures the full rendered document using the current
-  theme. Canvas size is bounded; very long documents are rejected rather than
-  silently producing an unreadable or blank image. The native save dialog uses a
-  `.png` filter.
-- Preferences can store a custom export executable and one argument per line.
-  When configured, the dialog shows a Custom export action. It saves the HTML
-  first, expands `{input}`, `{document}`, and `{title}` per argument, then runs
-  the executable directly in the export folder. There is no shell, output is
-  discarded, and a non-zero exit code is shown as an error toast. Without a
-  configured program the action is disabled and the dialog explains why.
-- The operating system print dialog may add or override headers and footers.
-  CSS margin-box support varies by print engine; the exported HTML remains valid
-  when a margin box is ignored.
-- Empty documents show an inline note and disable both export actions.
-
-## Pandoc export
-
-- File > Pandoc export... opens a dialog that probes the configured external
-  Pandoc and shows its reported version. Export stays disabled until detection
-  succeeds. Format choices are DOCX, ODT, EPUB, LaTeX, and RTF.
-- Preferences stores an optional executable path; an empty path means `pandoc`
-  from PATH. A Detect button runs `pandoc --version` and reports success or a
-  bounded error message.
-- Pandoc is not bundled or downloaded. The dialog warns that Pandoc may fetch
-  remote images referenced by the document and that relative local images need
-  a saved document.
-- Export writes a temporary Markdown source, runs Pandoc with fixed arguments
-  and the document folder as the resource path, then writes the output through
-  the same atomic file path as other exports. The native save dialog filters by
-  the selected format.
-
-## Pandoc import
-
-- File > Pandoc import... first checks that Pandoc is available, then opens a
-  native picker filtered to DOCX, ODT, EPUB, RTF, HTML, and HTM.
-- The current document is replaced only after the discard confirmation. The
-  converted Markdown opens as a dirty, unsaved document named after the source
-  file and switches to live preview.
-- Extracted images are embedded as data URLs so the imported document does not
-  depend on temporary media paths. Only files inside Pandoc's temporary media
-  folder are embedded; path traversal and unknown media types remain literal.
-- Import formats and the external-tool requirement are stated in the menu and
-  documented; Pandoc is never bundled.
-
-## Images
-
-- The menu exposes Image... under Format. Insertion uses the same flow as
-  `Ctrl+Shift+I`, drag/drop, and clipboard paste.
-- Inserted images are placed on their own block, with blank lines added at the
-  caret when needed. The alt text is derived from the asset filename.
-- Preferences > Images configures a document-relative asset folder. The default
-  is `assets`; absolute paths and `..` traversal are rejected.
-- An optional image root path can be absolute or relative to the workspace or
-  document folder. Paths beginning with `/` try the root first; other relative
-  paths try the document folder first and fall back to the root. The canonical
-  Markdown is never rewritten.
-- An optional http/https image root URL is used only when remote image loading
-  is enabled. Local document/root candidates are tried first; a relative image
-  falls back to the URL base only if the local reads fail, then uses the remote
-  cache. No uploader or automatic upload exists.
-- Local images render inline in preview. Remote images, unsafe sources, and
-  missing files render as labelled placeholders by default.
-- The editable live preview also renders local images inline on inactive
-  lines. Width, height, and fit attributes are honored; the active line keeps
-  its source visible. Clicking an inline image selects the start of its
-  Markdown source so it can be edited. Images inside code fences are not
-  rendered. Remote images show a compact placeholder until remote loading is
-  enabled, and then use the same remote cache as the reading view.
-- Preferences > Images has an off-by-default "Load remote images" toggle. When
-  enabled, http/https placeholders are replaced with locally cached data URLs.
-  Turning it off immediately restores placeholders. A "Clear cache" action
-  removes cached files. Localhost, private addresses, redirects, non-image
-  responses, credential-bearing URLs, and files over 10 MB are rejected.
-- No image is uploaded by MarkSI. Network access happens only for explicitly
-  enabled remote images, never during normal preview or image export.
-- Clicking a rendered image opens a full-window lightbox over a dimmed scrim.
-  The toolbar provides zoom out, zoom in, reset, and close. `+`, `-`, `0`, and
-  `Esc` work from the keyboard. Zoom is bounded to 50%-400%.
-- Right-click a loaded image for a compact action menu: View image, Fit:
-  contain, Fit: cover, Original size, and local-file actions (Copy image path,
-  Open image, Reveal in folder). Fit and reset actions are hidden in read-only
-  mode. The menu stays inside the viewport, follows the shared menu-item visual
-  language, and dismisses on Escape, outside click, scroll, or resize.
-  Placeholders and remote images do not open it.
-- Image dimensions are written in the canonical source as width, optional
-  height, and optional fit attributes:
-  `![alt](image.png){width=320 height=180 fit=contain}`. The attribute block
-  must follow the image immediately; resizing normalizes a spaced block onto
-  the image. Width-only images preserve their aspect ratio. Fit modes fill
-  missing dimensions from the current rendered size and use `object-fit`
-  contain or cover; Original size removes width, height, and fit.
-- Loaded images in reading view reveal a width handle at the right edge and a
-  height handle at the bottom edge on hover or keyboard focus when read-only
-  mode is off. Drag the width handle horizontally or use Left/Right; drag the
-  height handle vertically or use Up/Down. Both dimensions are bounded to
-  24–1600 px and the source is updated when the gesture ends as one undoable
-  editor transaction. Explicit width and height are independent; resizing one
-  does not silently remove the other.
-- Handles are omitted in read-only mode and for footnote images; placeholders
-  and remote images are not resizable. Resizing is the only source-editing
-  affordance in reading view; text remains read-only.
-- Width, height, and fit attributes are preserved through reading view, HTML
-  export, rich clipboard HTML, and print. The lightbox remains a viewing surface
-  and never edits the Markdown source or copies an asset.
-
-## Mermaid diagrams
-
-- A fenced block with the `mermaid` language renders as a diagram in preview.
-  Top-level fences also render on inactive lines in the editable live preview;
-  clicking the diagram reveals its Markdown source. The source disclosure below
-  the reading-view diagram stays collapsed by default and opens automatically
-  when rendering fails.
-- The Mermaid runtime is loaded lazily on the first diagram, not at application
-  startup. Theme changes re-render diagrams with the light or dark palette.
-- Diagrams are centered in a bordered surface and may scroll horizontally when
-  wide. The preview never executes diagram click directives.
-- Syntax errors show a concise, wrapped message and keep the source visible.
-  Invalid diagrams do not affect the rest of the preview.
-- HTML export, rich HTML copy, and print include the rendered SVG. Plain-text
-  copy keeps the Mermaid source rather than an empty placeholder.
-
-## Extended Markdown
-
-- YAML front matter is recognized only at the top of a document and is hidden
-  from preview. The source remains visible and editable in the editor. HTML
-  export can read `title`, `author`, `date`, `description`, `keywords`, and
-  `tags` for document metadata; the export dialog can disable all front matter
-  use or enable a visible document-info panel.
-- A paragraph containing only `[TOC]` is replaced by a linked contents block
-  built from the document headings. The block updates as headings change, and
-  the placeholder disappears when there are no headings.
-- Footnotes use `[^label]` definitions or inline `^[note]` syntax. Footnote
-  links and backlinks scroll within preview. In the editable live preview,
-  inactive definitions render as compact labeled cards: lazy and indented
-  continuation lines share the surface, clicking the badge reveals the
-  `[^label]:` marker, and the definition text stays editable.
-- GitHub alerts use `> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`,
-  `> [!WARNING]`, or `> [!CAUTION]`. They render as labeled, theme-aware
-  callouts in the reading view. In the editable live preview, top-level alerts
-  reuse the quote surface with the matching accent and an inline title label;
-  clicking the label reveals the source marker.
-- Inline `$...$` and display `$$...$$` math render with KaTeX in preview and in
-  the editable live preview. Display formulas are centered and can scroll
-  horizontally when wide; clicking one in live preview reveals its source.
-  Math inside code, front matter, URLs, and HTML stays literal.
-- Mermaid diagrams follow the same strict security boundary in the editable
-  live preview as in reading view: lazy loading, sanitized SVG, no scripts, no
-  `foreignObject`, and no click directives. Large documents and documents with
-  more than twenty diagrams keep the fenced source instead.
-- `==highlight==`, `~subscript~`, and `^superscript^` use the normal text color
-  with subtle themed treatment.
-- Link reference definitions work throughout the document.
-- Mermaid uses strict security and disables HTML labels. Its SVG is sanitized
-  with a dedicated profile; scripts and foreign objects are rejected.
-- Raw HTML stays escaped and inert. Unsafe link destinations are not activated,
-  and math rendering does not enable KaTeX HTML or trust extensions.
-
-## Distinctive choices
-
-- A serif-friendly wordmark and a green-teal accent rather than a blue accent.
-- A quiet, warm paper light theme and a blue-graphite dark theme.
-- Outline and file tree share a compact, low-contrast rail.
-- The status bar is an information line, not a control strip; actions live in
-  the menu and keyboard shortcuts.
-- Lucide icons plus a MarkSI monogram; no third-party icon font is bundled.
+- `MarkSI_<version>_x64-setup.exe` (NSIS) is the recommended Windows installer:
+  single executable embedding Simplified Chinese, Traditional Chinese, and
+  English installer UI chosen from the OS language, per-machine install under
+  `Program Files\MarkSI`, logo + wordmark 164×314 sidebar, and full-width page
+  headers without `headerImage` slots.
+- `MarkSI_<version>_x64.msi` (WiX) is the enterprise package (`en-US` installer
+  UI installing the same three-language app) with a text-free 493×58 banner,
+  left-side mark on the 493×312 welcome/finish dialog, and automatic NSIS
+  uninstall-entry cleanup (`NsisCleanup`).

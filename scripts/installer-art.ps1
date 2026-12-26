@@ -3,8 +3,8 @@
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
-$iconPath = Join-Path $root "src-tauri/icons/app-icon-source.png"
-$outDir = Join-Path $root "src-tauri/installer"
+$iconPath = Join-Path $root "assets/icons/app-icon-source.png"
+$outDir = Join-Path $root "packaging/windows"
 New-Item -ItemType Directory -Force $outDir | Out-Null
 $icon = [System.Drawing.Image]::FromFile($iconPath)
 

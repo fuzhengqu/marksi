@@ -63,7 +63,7 @@ if (
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {
   const root = resolve(
-    process.argv[2] ?? "src-tauri/target/release/bundle",
+    process.argv[2] ?? "target/release/bundle",
   );
   writeChecksums(root)
     .then((result) => {

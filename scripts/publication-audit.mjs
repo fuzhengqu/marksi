@@ -1,5 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const COPYLEFT_PATTERN = /\b(?:A?GPL|LGPL|SSPL)\b|Commons Clause/i;
+const WORKSPACE_CRATES = ["marksi", "marksi-core", "marksi-render"];
 
 const forbiddenTerms = [
   ["ty", "pora"].join(""),
@@ -276,28 +280,30 @@ if (tracked.includes("LICENSE")) {
 
 const packageVersion = JSON.parse(readFileSync("package.json", "utf8")).version;
 const packageLock = JSON.parse(readFileSync("package-lock.json", "utf8"));
-const cargoVersion = /^version = "([^"]+)"/m.exec(
-  readFileSync("src-tauri/Cargo.toml", "utf8"),
-)?.[1];
-const cargoLockVersion =
-  /\[\[package\]\]\r?\nname = "marksi"\r?\nversion = "([^"]+)"/.exec(
-    readFileSync("src-tauri/Cargo.lock", "utf8"),
+const cargoToml = readFileSync("Cargo.toml", "utf8");
+const cargoVersion =
+  /\[workspace\.package\](?:\r?\n(?!\[)[^\r\n]*)*?\r?\nversion = "([^"]+)"/.exec(
+    cargoToml,
   )?.[1];
-const tauriVersion = JSON.parse(
-  readFileSync("src-tauri/tauri.conf.json", "utf8"),
-).version;
-const versions = new Set([
+const cargoLock = readFileSync("Cargo.lock", "utf8");
+const cargoLockVersions = WORKSPACE_CRATES.map((crate) => {
+  const pattern = new RegExp(
+    `\\[\\[package\\]\\]\\r?\\nname = "${crate}"\\r?\\nversion = "([^"]+)"`,
+  );
+  return pattern.exec(cargoLock)?.[1];
+});
+const versionEntries = [
   packageVersion,
   packageLock.version,
   packageLock.packages?.[""]?.version,
   cargoVersion,
-  cargoLockVersion,
-  tauriVersion,
-]);
-if (versions.size !== 1) {
+  ...cargoLockVersions,
+];
+const versions = new Set(versionEntries);
+if (versions.size !== 1 || versionEntries.some((value) => !value)) {
   findings.push({
-    kind: "version mismatch between package, lock, Cargo, and Tauri",
-    location: [...versions].filter(Boolean).join(", "),
+    kind: "version mismatch between package, lock, and Cargo workspace",
+    location: versionEntries.map((value) => value ?? "missing").join(", "),
   });
 }
 if (!/^0\.\d+\.0$/.test(packageVersion)) {
@@ -341,10 +347,69 @@ for (const [name, entry] of Object.entries(lock.packages ?? {})) {
     licenses.some(
       (license) =>
         typeof license === "string" &&
-        /\b(?:A?GPL|LGPL|SSPL)\b|Commons Clause/i.test(license),
+        COPYLEFT_PATTERN.test(license),
     )
   ) {
     findings.push({ kind: "copyleft dependency", location: name });
+  }
+}
+
+const vendorManifests = new Set(
+  tracked.filter((path) => /^vendor\/[^/]+\/Cargo\.toml$/i.test(path)),
+);
+if (existsSync("vendor")) {
+  for (const entry of readdirSync("vendor", { withFileTypes: true })) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const candidate = `vendor/${entry.name}/Cargo.toml`;
+    if (existsSync(join("vendor", entry.name, "Cargo.toml"))) {
+      vendorManifests.add(candidate);
+    }
+  }
+}
+for (const manifestPath of [...vendorManifests].sort()) {
+  const content = readFileSync(manifestPath, "utf8");
+  for (const match of content.matchAll(/^license\s*=\s*"([^"]+)"/gm)) {
+    const license = match[1];
+    if (COPYLEFT_PATTERN.test(license)) {
+      findings.push({
+        kind: "copyleft dependency",
+        location: `${manifestPath} (${license})`,
+      });
+    }
+  }
+}
+
+if (tracked.includes("THIRD_PARTY_NOTICES.md")) {
+  const notices = readFileSync("THIRD_PARTY_NOTICES.md", "utf8");
+  let inLicenseTexts = false;
+  for (const line of notices.split(/\r?\n/)) {
+    if (/^##\s+License texts\b/i.test(line)) {
+      inLicenseTexts = true;
+      continue;
+    }
+    if (inLicenseTexts && /^##\s+/.test(line)) {
+      inLicenseTexts = false;
+    }
+    if (inLicenseTexts) {
+      continue;
+    }
+    const match =
+      /^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|/.exec(line);
+    if (!match) {
+      continue;
+    }
+    const [, pkgName, pkgVersion, pkgLicense] = match;
+    if (pkgName === "Package" || /^-+$/.test(pkgName)) {
+      continue;
+    }
+    if (COPYLEFT_PATTERN.test(pkgLicense)) {
+      findings.push({
+        kind: "copyleft dependency",
+        location: `THIRD_PARTY_NOTICES.md:${pkgName}@${pkgVersion} (${pkgLicense})`,
+      });
+    }
   }
 }
 

@@ -29,7 +29,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -39,16 +38,20 @@ jobs:
             build-essential \
             curl \
             file \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
+            patchelf \
+            rpm \
             libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            wget
+            pkg-config \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev
 
       - name: Install Rust stable
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
 
       - name: Cache Cargo registry
@@ -57,27 +60,24 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
+      - name: Run Node script unit tests
         run: npm test
 
-      - name: Build frontend
-        run: npm run build
+      - name: Check Flatpak metadata
+        run: npm run flatpak:check
 
       - name: Check Rust formatting
-        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+        run: cargo fmt -p marksi-core -p marksi-render -p marksi -- --check
 
-      - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Run Rust workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
 
       - name: Check third-party notices
         if: runner.os == 'Windows'

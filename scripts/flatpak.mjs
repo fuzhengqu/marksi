@@ -82,16 +82,16 @@ export async function stageFlatpak(
   const paths = flatpakPaths(root);
   const sourceBinary =
     binary ??
-    resolve(root, "src-tauri", "target", "release", "marksi");
+    resolve(root, "target", "release", "marksi");
   if (!existsSync(sourceBinary)) {
     throw new Error(
-      `Flatpak staging needs a release binary at ${sourceBinary}. Run npm run tauri:build first or pass --binary.`,
+      `Flatpak staging needs a release binary at ${sourceBinary}. Run cargo build --release first or pass --binary.`,
     );
   }
   await mkdir(join(output, "icons"), { recursive: true });
   await copyFile(sourceBinary, join(output, "marksi"));
   for (const icon of ICONS) {
-    const source = resolve(root, "src-tauri", "icons", icon.source);
+    const source = resolve(root, "assets", "icons", icon.source);
     if (!existsSync(source)) {
       throw new Error(`Flatpak icon is missing: ${source}`);
     }

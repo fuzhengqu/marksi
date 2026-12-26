@@ -1,0 +1,78 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/marksi-core",
+    "crates/marksi-render",
+    "crates/marksi-app",
+]
+
+[workspace.package]
+version = "0.73.0"
+edition = "2021"
+license = "MIT"
+authors = ["MarkSI contributors"]
+repository = "https://github.com/fuzhengqu/marksi"
+homepage = "https://github.com/fuzhengqu/marksi"
+description = "MarkSI - a focused, native Markdown studio for Windows and Linux"
+
+[workspace.dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+chardetng = "0.1"
+comrak = { version = "1.4", default-features = false, features = ["attributes", "shortcodes"] }
+dunce = "1.0"
+encoding_rs = "0.8"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+latex-rust = "3.1"
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+notify = { version = "9.0", default-features = false }
+open = "5.3"
+pdf-writer = "0.16"
+regex = "1.11"
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+rfd = "0.18"
+ropey = "1.6"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+smallvec = "1.15"
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+tempfile = "3.20"
+unicode-width = "0.2"
+ureq = { version = "3.6", default-features = false, features = ["native-tls", "gzip"] }
+url = "2.5"
+walkdir = "2.5"
+ammonia = "4.2"
+arboard = "3.7"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+] }
+
+[profile.dev]
+debug = 0
+strip = "debuginfo"
+incremental = false
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = 0
+
+[profile.test]
+debug = 0
+strip = "debuginfo"
+incremental = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }

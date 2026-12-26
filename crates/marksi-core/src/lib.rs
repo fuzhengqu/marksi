@@ -1,0 +1,25 @@
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub mod custom_themes;
+pub mod document;
+pub mod document_io;
+pub mod gallery;
+mod gallery_helpers;
+pub mod history;
+pub mod i18n;
+pub mod knowledge;
+pub mod markdown;
+pub mod markdown_blocks;
+pub mod net_security;
+pub mod paste;
+pub mod recycle_bin;
+pub mod security;
+pub mod settings;
+pub mod single_instance;
+pub mod smart_typing;
+pub mod smart_typing_catalog;
+pub mod strict_markdown;
+pub mod table_model;
+pub mod update;
+pub mod workspace;
+pub mod workspace_search;

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { productVersion } from "./versioning.mjs";
 
-const TAURI_MSI_NAME =
+const WIX_MSI_NAME =
   /^(.+_\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?_[^_]+)_([a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)\.msi$/i;
 const ARTIFACT_EXTENSIONS = new Set([
   ".msi",
@@ -16,11 +16,11 @@ const ARTIFACT_EXTENSIONS = new Set([
 ]);
 
 /**
- * Removes the WiX-generated language suffix from a Tauri MSI filename.
- * Non-Tauri names and names without a language suffix are returned unchanged.
+ * Removes the WiX-generated language suffix from an MSI filename.
+ * Names without a language suffix are returned unchanged.
  */
 export function stripMsiLanguageSuffix(name) {
-  const match = TAURI_MSI_NAME.exec(name);
+  const match = WIX_MSI_NAME.exec(name);
   return match ? `${match[1]}.msi` : name;
 }
 
@@ -94,7 +94,7 @@ if (
 ) {
   const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
   const root = resolve(
-    process.argv[2] ?? "src-tauri/target/release/bundle",
+    process.argv[2] ?? "target/release/bundle",
   );
   const display = productVersion(packageJson.version);
   normalizeArtifactFiles(root, packageJson.version, display)

@@ -9,6 +9,12 @@ import { pathToFileURL } from "node:url";
 const LICENSE_FILE_PATTERN =
   /^(?:licen[cs]e|copying|copyright|notice)(?:[-_.].*)?$/i;
 
+const WORKSPACE_CRATE_PREFIXES = [
+  "marksi ",
+  "marksi-core ",
+  "marksi-render ",
+];
+
 const TARGETS = {
   win32: "x86_64-pc-windows-msvc",
   linux: "x86_64-unknown-linux-gnu",
@@ -110,8 +116,12 @@ export function detectLicenseIds(text) {
 
 export function parseCargoTree(output) {
   const packages = new Map();
-  for (const line of String(output).split(/\r?\n/)) {
-    if (!line || line.startsWith("marksi ")) {
+  for (const rawLine of String(output).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (
+      !line ||
+      WORKSPACE_CRATE_PREFIXES.some((prefix) => line.startsWith(prefix))
+    ) {
       continue;
     }
     const separator = line.lastIndexOf("|");
@@ -139,6 +149,9 @@ export function parseCargoTree(output) {
 }
 
 async function readLicenseTexts(folder) {
+  if (!folder) {
+    return [];
+  }
   let entries;
   try {
     entries = await readdir(folder, { withFileTypes: true });
@@ -197,25 +210,66 @@ export async function collectNpmPackages(root = process.cwd()) {
   );
 }
 
-async function cargoSourceFolders() {
-  const registry = join(homedir(), ".cargo", "registry", "src");
+export async function cargoSourceFolders(
+  root = process.cwd(),
+  { env = process.env, platform = process.platform, home = homedir() } = {},
+) {
+  const registryRoots = new Set([
+    env.CARGO_HOME
+      ? join(env.CARGO_HOME, "registry", "src")
+      : join(home, ".cargo", "registry", "src"),
+    join(home, ".cargo", "registry", "src"),
+  ]);
+  if (platform === "win32") {
+    registryRoots.add(
+      join(
+        env.ProgramFiles ?? "C:\\Program Files",
+        "Rust",
+        "registry",
+        "src",
+      ),
+    );
+  }
+
   const folders = [];
-  for (const index of await readdir(registry, { withFileTypes: true }).catch(
+  const vendorRoot = join(root, "vendor");
+  for (const entry of await readdir(vendorRoot, { withFileTypes: true }).catch(
     () => [],
   )) {
-    if (!index.isDirectory()) {
-      continue;
+    if (entry.isDirectory()) {
+      folders.push(join(vendorRoot, entry.name));
     }
-    const base = join(registry, index.name);
-    for (const crate of await readdir(base, { withFileTypes: true }).catch(
+  }
+
+  for (const registry of registryRoots) {
+    for (const index of await readdir(registry, { withFileTypes: true }).catch(
       () => [],
     )) {
-      if (crate.isDirectory()) {
-        folders.push(join(base, crate.name));
+      if (!index.isDirectory()) {
+        continue;
+      }
+      const base = join(registry, index.name);
+      for (const crate of await readdir(base, { withFileTypes: true }).catch(
+        () => [],
+      )) {
+        if (crate.isDirectory()) {
+          folders.push(join(base, crate.name));
+        }
       }
     }
   }
   return folders;
+}
+
+export function indexCargoSourceFolders(sources) {
+  const byName = new Map();
+  for (const source of sources) {
+    const name = source.split(/[\\/]/).pop();
+    if (name && !byName.has(name)) {
+      byName.set(name, source);
+    }
+  }
+  return byName;
 }
 
 export async function collectRustPackages(
@@ -228,7 +282,7 @@ export async function collectRustPackages(
       "tree",
       "--offline",
       "--manifest-path",
-      join(root, "src-tauri", "Cargo.toml"),
+      join(root, "Cargo.toml"),
       "--target",
       target,
       "--prefix",
@@ -239,19 +293,22 @@ export async function collectRustPackages(
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   const packages = parseCargoTree(tree);
-  const sources = await cargoSourceFolders();
-  const byName = new Map();
-  for (const source of sources) {
-    const name = source.split(/[\\/]/).pop();
-    if (!byName.has(name)) {
-      byName.set(name, source);
-    }
-  }
+  const sources = await cargoSourceFolders(root);
+  const byName = indexCargoSourceFolders(sources);
   for (const pkg of packages) {
     pkg.ecosystem = "cargo";
-    pkg.texts = await readLicenseTexts(
-      byName.get(`${pkg.name}-${pkg.version}`) ?? "",
-    );
+    const candidates = [
+      byName.get(`${pkg.name}-${pkg.version}`),
+      byName.get(pkg.name),
+    ].filter(Boolean);
+    let texts = [];
+    for (const folder of candidates) {
+      texts = await readLicenseTexts(folder);
+      if (texts.length > 0) {
+        break;
+      }
+    }
+    pkg.texts = texts;
   }
   return packages;
 }
@@ -376,8 +433,9 @@ export function renderNotices({
     "Pandoc is an optional external tool and is not bundled or distributed",
     "with MarkSI. If the user installs it separately, Pandoc's own license",
     "(GPL-2.0-or-later) applies to that separate program. Remote image loading",
-    "uses the operating system's WinHTTP API on Windows or the system curl",
-    "executable on Linux; neither is bundled by MarkSI.",
+    "uses the pure-Rust `ureq` HTTP client with the operating system's native",
+    "TLS stack (Schannel on Windows, OpenSSL on Linux); neither Pandoc nor",
+    "system TLS libraries are bundled by MarkSI.",
     "",
     "## npm dependencies",
     "",

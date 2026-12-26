@@ -6,7 +6,7 @@ on:
     paths:
       - "flatpak/**"
       - "scripts/flatpak.mjs"
-      - "src-tauri/icons/**"
+      - "assets/icons/**"
       - ".github/workflows/flatpak.yml"
 
 permissions:
@@ -24,24 +24,27 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            appstream \
             build-essential \
             curl \
             file \
             flatpak \
             flatpak-builder \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
             patchelf \
-            wget
+            rpm \
+            libssl-dev \
+            pkg-config \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev
 
       - name: Install Rust stable
         run: |
@@ -54,20 +57,18 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-flatpak-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-flatpak-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-flatpak-cargo-
 
-      - name: Install npm dependencies
-        run: npm ci
+      - name: Run Node script unit tests
+        run: npm test
 
       - name: Check Flatpak metadata
         run: npm run flatpak:check
 
-      - name: Build frontend and release binary
-        run: |
-          npm run build
-          cargo build --release --manifest-path src-tauri/Cargo.toml
+      - name: Build release binary
+        run: cargo build --release --locked
 
       - name: Install Flatpak runtime
         run: |
@@ -88,16 +89,16 @@ jobs:
             .tmp/flatpak-build \
             flatpak/com.marksi.app.yml
           version="$(node -p "require('./package.json').version")"
-          mkdir -p src-tauri/target/release/bundle/flatpak
+          mkdir -p target/release/bundle/flatpak
           flatpak build-bundle \
             .tmp/flatpak-repo \
-            "src-tauri/target/release/bundle/flatpak/MarkSI_${version}_x86_64.flatpak" \
+            "target/release/bundle/flatpak/MarkSI_${version}_x86_64.flatpak" \
             com.marksi.app \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
 
       - name: Inspect the installed bundle
         run: |
-          bundle="$(find src-tauri/target/release/bundle/flatpak -name '*.flatpak' -print -quit)"
+          bundle="$(find target/release/bundle/flatpak -name '*.flatpak' -print -quit)"
           flatpak install --user -y --noninteractive "$bundle"
           flatpak run --command=sh com.marksi.app -c \
             'test -x /app/bin/marksi && test -f /app/share/applications/com.marksi.app.desktop && test -f /app/share/metainfo/com.marksi.app.metainfo.xml'
@@ -105,14 +106,14 @@ jobs:
             'if ldd /app/bin/marksi | grep "not found"; then echo "Unresolved shared libraries"; exit 1; fi'
           flatpak info com.marksi.app
           npm run release:checksums
-          cat src-tauri/target/release/bundle/SHA256SUMS.txt
+          cat target/release/bundle/SHA256SUMS.txt
 
       - name: Upload Flatpak bundle
         uses: actions/upload-artifact@v4
         with:
           name: marksi-flatpak-unsigned
           path: |
-            src-tauri/target/release/bundle/SHA256SUMS.txt
-            src-tauri/target/release/bundle/flatpak/*.flatpak
+            target/release/bundle/SHA256SUMS.txt
+            target/release/bundle/flatpak/*.flatpak
           if-no-files-found: error
           retention-days: 14

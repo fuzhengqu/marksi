@@ -1,15 +1,7 @@
 # Dependencies
 node_modules/
-.pnpm-store/
 
-# Frontend build
-dist/
-dist-ssr/
-*.local
-
-# Rust / Tauri
-src-tauri/target/
-src-tauri/gen/
+# Rust / Cargo
 target/
 
 # Generated Flatpak staging
@@ -29,15 +21,12 @@ Thumbs.db
 # Logs
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
 
 # Test output
 coverage/
-playwright-report/
 test-results/
 
-# Local app data
+# Local app data and scratch files
 *.marksi
 .tmp/
 

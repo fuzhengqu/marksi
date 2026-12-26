@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="MarkSI"
+    Language="1033"
+    Version="$(var.ProductVersion)"
+    Manufacturer="MarkSI contributors"
+    UpgradeCode="8A2D4F1E-6C91-4E53-A03E-7C5D9B1F2E40">
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perMachine"
+      Platform="x64"
+      Description="MarkSI - a focused Markdown studio"
+      Manufacturer="MarkSI contributors" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of MarkSI is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="MarkSIIcon.ico" SourceFile="assets\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="MarkSIIcon.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/fuzhengqu/marksi" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+
+    <WixVariable Id="WixUIBannerBmp" Value="packaging\windows\wix-banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="packaging\windows\wix-dialog.bmp" />
+    <?ifdef LicenseRtf?>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <?endif?>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="MarkSI">
+          <Component Id="MainExecutable" Guid="B7F429C1-5C6A-47D0-89F0-62F50D87C1A2" Win64="yes">
+            <File Id="MarkSIExe" Source="target\release\marksi.exe" KeyPath="yes" />
+            <ProgId Id="MarkSI.Markdown" Description="Markdown Document" Icon="MarkSIExe">
+              <Extension Id="md" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="markdown" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="mdown" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="mkd" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="mdwn" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="mmd" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+              <Extension Id="mdx" ContentType="text/markdown">
+                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
+              </Extension>
+            </ProgId>
+          </Component>
+          <Component Id="LicenseFile" Guid="1F90C5E4-0E47-4A2C-9E0A-E38A1C7C9D14" Win64="yes">
+            <File Id="LicenseTxt" Source="LICENSE" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="MarkSI">
+          <Component Id="ApplicationShortcut" Guid="3D7A8E62-9F11-4B8E-B7B2-4F55E98D2A19" Win64="yes">
+            <Shortcut
+              Id="MarkSIStartMenuShortcut"
+              Name="MarkSI"
+              Description="A focused Markdown studio"
+              Target="[INSTALLDIR]marksi.exe"
+              WorkingDirectory="INSTALLDIR"
+              Icon="MarkSIIcon.ico" />
+            <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+            <RegistryValue
+              Root="HKCU"
+              Key="Software\MarkSI contributors\MarkSI"
+              Name="installed"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <Feature Id="ProductFeature" Title="MarkSI" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="NsisCleanup" />
+    </Feature>
+
+    <UIRef Id="WixUI_InstallDir" />
+  </Product>
+</Wix>

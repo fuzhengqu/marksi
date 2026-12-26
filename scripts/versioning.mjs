@@ -1,6 +1,6 @@
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
-/** Parses a three-part technical version used by npm, Cargo, and Tauri. */
+/** Parses a three-part technical version used by npm and Cargo. */
 export function parseSemver(value) {
   const match = SEMVER.exec(String(value).trim());
   if (!match) {

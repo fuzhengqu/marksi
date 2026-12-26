@@ -51,30 +51,32 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install Linux packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            appstream \
             build-essential \
             curl \
             file \
             flatpak \
             flatpak-builder \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
             patchelf \
             rpm \
-            wget
+            libssl-dev \
+            pkg-config \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libwayland-dev \
+            libvulkan-dev \
+            libfontconfig1-dev
 
       - name: Install Rust stable
         run: |
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
 
       - name: Cache Cargo registry
@@ -83,15 +85,21 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-          key: ${{ runner.os }}-release-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          key: ${{ runner.os }}-release-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-release-cargo-
 
-      - name: Install npm dependencies
-        run: npm ci
-
       - name: Fetch Rust dependencies
-        run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo fetch --locked
+
+      - name: Run Node script unit tests
+        run: npm test
+
+      - name: Check Rust formatting
+        run: cargo fmt -p marksi-core -p marksi-render -p marksi -- --check
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace --locked
 
       - name: Generate third-party notices (Linux)
         if: runner.os == 'Linux'
@@ -101,8 +109,108 @@ jobs:
         if: runner.os == 'Windows'
         run: node scripts/notices.mjs --target x86_64-pc-windows-msvc
 
-      - name: Build bundles
-        run: npm run tauri:build
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Build Linux .deb, .rpm, and .AppImage bundles
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p \
+            target/release/bundle/deb \
+            target/release/bundle/rpm \
+            target/release/bundle/appimage \
+            target/release/bundle/flatpak
+
+          # Stage and build Debian package (.deb)
+          deb_root=".tmp/deb"
+          rm -rf "$deb_root"
+          install -Dm755 target/release/marksi "$deb_root/usr/bin/marksi"
+          install -Dm644 flatpak/com.marksi.app.desktop "$deb_root/usr/share/applications/com.marksi.app.desktop"
+          install -Dm644 flatpak/com.marksi.app.metainfo.xml "$deb_root/usr/share/metainfo/com.marksi.app.metainfo.xml"
+          install -Dm644 assets/icons/64x64.png "$deb_root/usr/share/icons/hicolor/64x64/apps/com.marksi.app.png"
+          install -Dm644 assets/icons/128x128.png "$deb_root/usr/share/icons/hicolor/128x128/apps/com.marksi.app.png"
+          install -Dm644 assets/icons/128x128@2x.png "$deb_root/usr/share/icons/hicolor/256x256/apps/com.marksi.app.png"
+          install -Dm644 assets/icons/icon.png "$deb_root/usr/share/icons/hicolor/512x512/apps/com.marksi.app.png"
+          install -Dm644 LICENSE "$deb_root/usr/share/doc/marksi/copyright"
+          mkdir -p "$deb_root/DEBIAN"
+          cat > "$deb_root/DEBIAN/control" <<EOF
+          Package: marksi
+          Version: ${version}
+          Section: editors
+          Priority: optional
+          Architecture: amd64
+          Maintainer: MarkSI contributors
+          Homepage: https://github.com/fuzhengqu/marksi
+          Depends: libc6, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libwayland-client0, libvulkan1, libssl3 | libssl1.1
+          Description: A focused Markdown studio
+           MarkSI is a free, open-source, native Markdown studio for Windows and Linux.
+          EOF
+          dpkg-deb --root-owner-group --build "$deb_root" \
+            "target/release/bundle/deb/MarkSI_${version}_amd64.deb"
+
+          # Stage and build RPM package (.rpm)
+          rpm_top="$(pwd)/.tmp/rpmbuild"
+          rm -rf "$rpm_top"
+          mkdir -p "$rpm_top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > "$rpm_top/SPECS/marksi.spec" <<EOF
+          Name:           MarkSI
+          Version:        ${version}
+          Release:        1
+          Summary:        A focused Markdown studio
+          License:        MIT
+          URL:            https://github.com/fuzhengqu/marksi
+          AutoReqProv:    yes
+
+          %description
+          MarkSI is a free, open-source, native Markdown studio for Windows and Linux.
+
+          %install
+          install -Dm755 "$(pwd)/target/release/marksi" %{buildroot}/usr/bin/marksi
+          install -Dm644 "$(pwd)/flatpak/com.marksi.app.desktop" %{buildroot}/usr/share/applications/com.marksi.app.desktop
+          install -Dm644 "$(pwd)/flatpak/com.marksi.app.metainfo.xml" %{buildroot}/usr/share/metainfo/com.marksi.app.metainfo.xml
+          install -Dm644 "$(pwd)/assets/icons/64x64.png" %{buildroot}/usr/share/icons/hicolor/64x64/apps/com.marksi.app.png
+          install -Dm644 "$(pwd)/assets/icons/128x128.png" %{buildroot}/usr/share/icons/hicolor/128x128/apps/com.marksi.app.png
+          install -Dm644 "$(pwd)/assets/icons/128x128@2x.png" %{buildroot}/usr/share/icons/hicolor/256x256/apps/com.marksi.app.png
+          install -Dm644 "$(pwd)/assets/icons/icon.png" %{buildroot}/usr/share/icons/hicolor/512x512/apps/com.marksi.app.png
+          install -Dm644 "$(pwd)/LICENSE" %{buildroot}/usr/share/licenses/marksi/LICENSE
+
+          %files
+          /usr/bin/marksi
+          /usr/share/applications/com.marksi.app.desktop
+          /usr/share/metainfo/com.marksi.app.metainfo.xml
+          /usr/share/icons/hicolor/64x64/apps/com.marksi.app.png
+          /usr/share/icons/hicolor/128x128/apps/com.marksi.app.png
+          /usr/share/icons/hicolor/256x256/apps/com.marksi.app.png
+          /usr/share/icons/hicolor/512x512/apps/com.marksi.app.png
+          /usr/share/licenses/marksi/LICENSE
+          EOF
+          rpmbuild --define "_topdir $rpm_top" -bb "$rpm_top/SPECS/marksi.spec"
+          rpm_file="$(find "$rpm_top/RPMS" -name '*.rpm' -print -quit)"
+          cp "$rpm_file" "target/release/bundle/rpm/MarkSI-${version}-1.x86_64.rpm"
+
+          # Stage and build AppImage (.AppImage)
+          appdir=".tmp/MarkSI.AppDir"
+          rm -rf "$appdir"
+          install -Dm755 target/release/marksi "$appdir/usr/bin/marksi"
+          install -Dm644 flatpak/com.marksi.app.desktop "$appdir/com.marksi.app.desktop"
+          install -Dm644 flatpak/com.marksi.app.metainfo.xml "$appdir/usr/share/metainfo/com.marksi.app.metainfo.xml"
+          install -Dm644 assets/icons/128x128@2x.png "$appdir/com.marksi.app.png"
+          cp "$appdir/com.marksi.app.png" "$appdir/.DirIcon"
+          cat > "$appdir/AppRun" <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/marksi" "$@"
+          EOF
+          chmod +x "$appdir/AppRun"
+          curl -fsSL -o .tmp/appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x .tmp/appimagetool
+          ARCH=x86_64 ./.tmp/appimagetool --appimage-extract-and-run \
+            "$appdir" \
+            "target/release/bundle/appimage/MarkSI_${version}_amd64.AppImage"
 
       - name: Install Flatpak runtime
         if: runner.os == 'Linux'
@@ -123,23 +231,71 @@ jobs:
             .tmp/flatpak-build \
             flatpak/com.marksi.app.yml
           version="$(node -p "require('./package.json').version")"
-          mkdir -p src-tauri/target/release/bundle/flatpak
+          mkdir -p target/release/bundle/flatpak
           flatpak build-bundle \
             .tmp/flatpak-repo \
-            "src-tauri/target/release/bundle/flatpak/MarkSI_${version}_x86_64.flatpak" \
+            "target/release/bundle/flatpak/MarkSI_${version}_x86_64.flatpak" \
             com.marksi.app \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
 
       - name: Inspect Flatpak bundle
         if: runner.os == 'Linux'
         run: |
-          bundle="$(find src-tauri/target/release/bundle/flatpak -name '*.flatpak' -print -quit)"
+          bundle="$(find target/release/bundle/flatpak -name '*.flatpak' -print -quit)"
           flatpak install --user -y --noninteractive "$bundle"
           flatpak run --command=sh com.marksi.app -c \
             'test -x /app/bin/marksi && test -f /app/share/applications/com.marksi.app.desktop && test -f /app/share/metainfo/com.marksi.app.metainfo.xml'
           flatpak run --command=sh com.marksi.app -c \
             'if ldd /app/bin/marksi | grep "not found"; then echo "Unresolved shared libraries"; exit 1; fi'
           flatpak info com.marksi.app
+
+      - name: Build Windows NSIS (.exe) and WiX (.msi) installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Force target\release\bundle\nsis, target\release\bundle\msi, .tmp\wix | Out-Null
+
+          # Build NSIS installer (.exe)
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensis `
+            /NOCD `
+            "/DVERSION=$version" `
+            "/DOUTFILE=target\release\bundle\nsis\MarkSI_${version}_x64-setup.exe" `
+            packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          # Build WiX MSI installer (.msi)
+          $licenseBody = (Get-Content LICENSE -Raw) -replace '\\', '\\' -replace '\{', '\{' -replace '\}', '\}' -replace "`r?`n", "\par`r`n"
+          Set-Content -Path .tmp\wix\license.rtf -Encoding Ascii -Value "{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs20 $licenseBody}"
+          $wixBin = if ($env:WIX) { Join-Path $env:WIX "bin" } else { "C:\Program Files (x86)\WiX Toolset v3.14\bin" }
+          if (-not (Test-Path (Join-Path $wixBin "candle.exe"))) {
+            choco install wixtoolset -y --no-progress
+            $wixBin = "C:\Program Files (x86)\WiX Toolset v3.11\bin"
+            if (-not (Test-Path (Join-Path $wixBin "candle.exe"))) {
+              $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+            }
+          }
+          & (Join-Path $wixBin "candle.exe") `
+            -arch x64 `
+            "-dProductVersion=$version" `
+            "-dLicenseRtf=.tmp\wix\license.rtf" `
+            -out ".tmp\wix\" `
+            packaging\windows\wix\marksi.wxs `
+            packaging\windows\wix\nsis-cleanup.wxs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & (Join-Path $wixBin "light.exe") `
+            -ext WixUIExtension `
+            -cultures:en-US `
+            -out "target\release\bundle\msi\MarkSI_${version}_x64_en-US.msi" `
+            .tmp\wix\marksi.wixobj `
+            .tmp\wix\nsis-cleanup.wixobj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Normalize artifact names
         run: npm run release:normalize
@@ -149,21 +305,21 @@ jobs:
 
       - name: Show checksums
         shell: bash
-        run: cat src-tauri/target/release/bundle/SHA256SUMS.txt
+        run: cat target/release/bundle/SHA256SUMS.txt
 
       - name: Upload unsigned bundles and checksums
         uses: actions/upload-artifact@v4
         with:
           name: marksi-${{ matrix.os }}-unsigned
           path: |
-            src-tauri/target/release/bundle/SHA256SUMS.txt
+            target/release/bundle/SHA256SUMS.txt
             THIRD_PARTY_NOTICES.md
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
-            src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/flatpak/*.flatpak
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/flatpak/*.flatpak
           if-no-files-found: error
           retention-days: 14
 

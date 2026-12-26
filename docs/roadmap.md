@@ -1,203 +1,164 @@
 # MarkSI roadmap and milestone control
 
 This document is the planning source of truth for milestone scope, order, and
-exit criteria. `docs/features.md` remains the detailed feature inventory.
-The public security and version policies are enforced by
+exit criteria. [`docs/features.md`](features.md) remains the detailed feature
+inventory. Public security, licensing, and version policies are enforced by
 `scripts/publication-audit.mjs`.
 
 ## Current snapshot
 
-- Product version: **0.66**
-- Technical version: **0.66.0**
-- Foundation milestones M0, M1, and M3 are complete.
-- M2 core is complete; golden Markdown fixtures now cover its compatibility
-  edge cases.
-- M4 is complete.
-- M5 is complete with twenty-three done items and one explicitly deferred
-  uploader integration.
-- M6 has started with system appearance, additional themes, user CSS themes,
-  the shortcut editor, Windows installer validation, CLI open, file
-  associations, window flags, multiple document windows, window and session
-  memory, the native title bar, advanced JSON settings, release checksums,
-  Linux packages, the Windows/Linux build-test matrix, and the three-language
-  i18n framework. Release governance now includes a monotonic versionCode,
-  two-part product tags, GitHub Releases with installers for every product tag,
-  single-instance file forwarding, GitHub update checks, Windows installer
-  branding, per-machine NSIS/MSI migration, and two-part artifact filenames.
-  First-run interface language now follows the system locale,
-  the NSIS setup is a single installer with English, Simplified Chinese, and
-  Traditional Chinese translations, and the MSI artifact name is
-  language-neutral. M7 has started with IME/CJK input coverage, a keyboard/focus
-  accessibility pass, document-level RTL support, a large-document reading
-  confirmation, Flatpak packaging, inline local images in the editable live
-  preview, interactive task list checkboxes, live-preview heading hierarchy
-  with corrected scaling, live-preview block quotes and horizontal rules,
-  live-preview code block cards with language badges, live-preview table
-  rendering, the live-preview front matter card, live-preview math,
-  live-preview Mermaid diagrams, live-preview GitHub alert cards, Ctrl+Click
-  external links, anchor-link heading jumps, footnote badges, unordered list
-  bullets, ordered list numbering, local Markdown/text links, local-link
-  heading fragments, code-block copy buttons in the live preview, code-block
-  copy buttons in the reading view, live-preview footnote definition cards, and
-  Mermaid source copy in both views.
-- The latest full gate is green: Vitest, Rust, frontend build, real-WebView
-  E2E, and the publication audit.
-
-Feature-count progress is not schedule or effort progress. The detailed table
-is the source for exact status values. Current raw count: **145 done, 3 wip,
-2 todo, 1 deferred** across 151 items.
+- Product version: **0.73**
+- Technical version: **0.73.0** (`versionCode: 73`)
+- Milestones **M0, M1, M2, M3, M4, M5, M7, and M8** are complete (with third-party
+  image uploaders explicitly deferred from M5 pending a separate credential and
+  network review).
+- **M8 (MarkSI 0.73)** completed the architectural transition to a **pure-Rust +
+  GPUI 0.3 native desktop studio** across a 3-crate workspace
+  (`crates/marksi-core`, `crates/marksi-render`, `crates/marksi-app`),
+  eliminating WebView2/WebKitGTK, React, and Node.js runtime dependencies,
+  introducing WYSIWYG visual editable GFM tables, `/` Slash Commands & Floating
+  Selection Bubble Toolbar, multi-tabs & Split View, native CJK IME
+  (`EntityInputHandler`) & fixed Chinese smart quotes, the 5-mode sidebar
+  (`Files` with OS Recycle Bin, scroll-synced `Outline`, Unicode-safe `Search`,
+  Obsidian-style `Knowledge` with `[[WikiLinks]]`/Backlinks/`#tag/subtag`, and
+  `Gallery` with Lightbox/link-rewriting rename/batch Orphan cleanup),
+  pure-Rust LaTeX/Mermaid/syntect/CSP HTML5/native PDF 1.7/high-DPI PNG export,
+  and comprehensive defense-in-depth security hardening.
+- **M6** platform/release infrastructure is largely complete (Windows NSIS/MSI
+  installers, Linux deb/rpm/AppImage/Flatpak, single-instance handoff, CLI open,
+  update checks, checksums, CI matrices); code signing, auto-update, and Windows
+  11 Snap Layouts polish remain open.
 
 ## Milestone definitions
 
 ### M0 — Foundation and release governance
 
-Scope: project setup, licensing, dependency notices, release/security policy,
-versioning, and automated publication checks.
+Scope: MIT licensing, deterministic third-party notices, security policy,
+monotonic `versionCode` bumping, publication audit, and CI workflows.
 
-Exit criteria:
-
-- MIT license and third-party notices are present and reviewed.
-- Public security audit runs locally before push and in GitHub Actions.
-- Version display and one-step release bumping are enforced.
-- Full build/test CI matrix exists for Windows and Linux.
-
-Status: complete. The notices file is generated from the locked npm and Cargo
-graphs, checked in Windows CI, and regenerated per target by the release
-workflow. The publication audit and the Windows/Linux build-test matrix are
-separate workflows.
+Status: **complete**. Zero-dependency Node 22 governance scripts (`npm test`,
+`npm run audit:public`, `npm run notices:check`, `npm run flatpak:check`,
+`npm run version:bump`) guard every commit and release.
 
 ### M1 — Desktop foundation
 
-Scope: Tauri shell, title bar, editor, file open/save, encoding and line-ending
-preservation, themes, sidebar, outline, search, recent files, and close
+Scope: window shell, editor, file open/save, encoding/BOM/EOL preservation,
+atomic writes, themes, sidebar, outline, search, recent files, and close
 protection.
 
-Status: complete. Any regression is handled as maintenance, not as new scope.
+Status: **complete** (superseded and upgraded natively in M8).
 
 ### M2 — Editing, preview, and export
 
-Scope: source/live-preview/reading modes, sanitized Markdown rendering,
-formatting, find/replace, print, HTML/PDF export, and Markdown compatibility
-tests.
+Scope: Source / Live Preview / Reading modes, sanitized Markdown rendering,
+formatting, find/replace, standalone HTML5 export, PDF/PNG export, and
+CommonMark/GFM coverage.
 
-Exit criteria:
-
-- Core editing and mode transitions have E2E coverage.
-- Export paths have automated checks where the platform permits.
-- Golden Markdown fixtures cover CommonMark/GFM edge cases.
-- No known reproducible P0/P1 regression.
-
-Current gap: complete cross-platform export coverage. Golden fixtures now lock
-CommonMark/GFM rendering, but the CommonMark + GFM row stays `wip` because
-markdown-it is not a certified full-spec implementation. Raw HTML is now an
-opt-in, strictly sanitized preview path rather than a deferred gap.
+Status: **complete** (upgraded to pure-Rust `comrak`, `ammonia`, `pdf-writer`,
+and `resvg` in M8).
 
 ### M3 — Workspace and reliability
 
-Scope: preferences, quick open, workspace search, autosave, recovery drafts,
-and external-change detection.
+Scope: preferences, quick open, workspace search, autosave, per-window recovery
+drafts, and external-change detection.
 
-Status: complete.
+Status: **complete**.
 
 ### M4 — Files, history, and workspace operations
 
-Scope: file operations, flat file list, local history, pinned locations,
-encoding reopen, and large-file mode.
+Scope: file operations, flat file list, local history snapshots, pinned
+locations, encoding reopen, and large-file handling.
 
-Exit criteria:
-
-- Filesystem operations have Rust tests for path validation and atomicity.
-- The sidebar exposes the operations through keyboard-accessible UI.
-- File operations have E2E coverage through the WebView where possible.
-- Large-file behavior is measurable and documented.
-
-M4 is closed. All file/workspace debt is done, and M6 release work can begin.
+Status: **complete** (upgraded with safe OS Recycle Bin deletion and orphan
+history pruning in M8).
 
 ### M5 — Advanced Markdown, images, and export
 
-Scope: strict/lax Markdown, image dimensions and fit, remote image handling,
-uploaders, export image, optional Pandoc integration, export profiles, front
-matter export options, and page setup.
+Scope: strict/lax Markdown, image asset management, opt-in remote image
+handling, PNG export, optional external Pandoc export/import, export profiles,
+front matter metadata options, and page setup.
 
-Exit criteria:
-
-- Every M5 row is `done` or explicitly `deferred` with a documented reason.
-- New rendering paths are covered by Vitest and real-WebView E2E.
-- Exported output and clipboard output use the same sanitized renderer.
-- Remote image/uploader features define explicit network and privacy behavior.
-- The full gate is green and the release version is incremented one step.
-
-M5 is complete except for uploader integration, which is deferred until a
-separate credentials and third-party network review. The next milestone work is
-M6 platform/release engineering.
-
-Remote image and uploader work must not silently enable background network
-requests. They require explicit user action, clear cache behavior, and tests
-for failure/offline states.
+Status: **complete** except for third-party image uploaders, which remain
+explicitly **deferred** pending a dedicated credentials and network review.
 
 ### M6 — Platform and release
 
-Scope: native title bar, multiple windows, session restore, system appearance,
-shortcut editor, advanced settings, additional themes, installers, autoupdate,
-signed releases, file associations, single instance, CLI open, and full CI.
+Scope: installers (Windows NSIS/MSI, Linux deb/rpm/AppImage), file
+associations, single-instance handoff, CLI open, GitHub Releases publishing,
+checksums, update checks, code signing, auto-update, and Windows 11 Snap
+Layouts.
 
-Entry criteria:
-
-- M4 and M5 exit criteria are closed.
-- The full gate is green.
-- Native-dialog manual checks are documented.
-
-Status: in progress. System appearance, additional themes, user CSS themes, the
-shortcut editor, Windows installer validation, Linux packages, CLI open, file
-associations, window flags, multiple document windows, window/session memory,
-the native title bar option, advanced JSON settings, and the three-language i18n
-framework are complete. Release checksums are automated; code signing,
-auto-update, and default Snap Layouts remain open. Manual and opt-in automatic
-GitHub update checks, Windows installer branding, and per-machine NSIS/MSI
-migration are now complete.
+Status: **in progress**. Installers, per-machine migration, checksums,
+two-part tags, single-instance CSPRNG handoff, CLI `--version`/`--help`/open,
+and opt-in GitHub update checks are complete. **Code signing**,
+**auto-update**, and **Windows 11 Snap Layouts** remain open.
 
 ### M7 — Performance, accessibility, and internationalization depth
 
-Scope: IME/CJK coverage, large-document performance, RTL/accessibility pass, and
-Flatpak packaging.
+Scope: CJK/IME input coverage, keyboard/focus accessibility, document-level RTL
+support, large-document responsiveness, and Linux Flatpak packaging.
 
-Status: in progress. IME/CJK composition coverage, the keyboard/focus
-accessibility pass, document-level RTL support, the large-document reading
-confirmation, Flatpak packaging, inline local images in the live preview,
-interactive task list checkboxes, live-preview heading hierarchy with
-corrected scaling, live-preview block quotes and horizontal rules,
-live-preview code block cards with language badges, live-preview table
-rendering, the live-preview front matter card, live-preview math, live-preview
-Mermaid diagrams, live-preview GitHub alert cards, Ctrl+Click external links,
-anchor-link heading jumps, footnote badges, unordered list bullets, ordered
-list numbering, local Markdown/text links, local-link heading fragments,
-code-block copy buttons in the live preview, code-block copy buttons in the
-reading view, live-preview footnote definition cards, and Mermaid source copy
-in both views are complete.
+Status: **complete** (with native `EntityInputHandler` CJK IME and Rope O(log N)
+buffer performance landed in M8).
+
+### M8 — Pure-Rust + GPUI 0.3 Native Studio (MarkSI 0.73)
+
+Scope: complete replacement of the legacy WebView/Tauri/React stack with a
+3-crate pure-Rust + GPUI 0.3 desktop studio (`Direct3D 11` on Windows,
+`Wayland`/`X11` + `wgpu` on Linux), `<= 500` lines/file modularity discipline,
+WYSIWYG visual GFM tables, Slash Commands & Floating Bubble Toolbar, multi-tabs
+& Split View, 5-mode sidebar (Files + Recycle Bin, Outline, Unicode Search,
+Knowledge Graph, Image Gallery), pure-Rust LaTeX/Mermaid/PDF 1.7/PNG engines,
+zero third-party npm dependencies, and full defense-in-depth security hardening
+(UNC/SMB Net-NTLMv2 blocking, DNS-pinned SSRF fetcher, typed JSON custom
+themes, CSPRNG + 8 KiB bounded single-instance IPC, machine-local
+`TrustedToolsConfig`).
+
+Exit criteria:
+
+- Every `.rs` file in `crates/` is `<= 500` lines.
+- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  and `cargo test --workspace` (including all 10 `#[gpui::test]` UI tests) pass.
+- Release binary builds cleanly and passes `--version` / `--help` smoke checks.
+- `npm test`, `npm run flatpak:check`, `npm run notices:check`, and
+  `npm run audit:public` all pass with zero third-party npm packages.
+
+Status: **complete** (released in **v0.73**).
+
+### M9 — Post-0.73 native depth (next)
+
+Planned candidates (not yet scheduled):
+
+- Embedded TrueType/CJK font subsetting in `marksi-render::export_pdf` so
+  native PDF 1.7 embeds full CJK & Unicode glyphs directly.
+- Live filesystem watcher (`notify`) debounced refresh for active documents,
+  knowledge index, and gallery.
+- Live accessibility tree & screen-reader integration in GPUI.
+- Signed release artifacts and Windows 11 Snap Layouts polish (closing M6).
 
 ## Delivery rules
 
 Every change follows this order:
 
 1. Reproduce the bug or define the feature acceptance check.
-2. Add unit tests for pure logic and Rust tests for filesystem behavior.
-3. Add an E2E check for every touched user-visible flow.
-4. Run the complete gate.
+2. Keep every `.rs` file in `crates/` at or below 500 lines.
+3. Add `marksi-core` / `marksi-render` tests for domain, security, and export
+   paths, headless `#[gpui::test]` checks in `marksi-app/src/ui_tests.rs` for
+   UI flows, and `node:test` checks in `scripts/__tests__/` for script changes.
+4. Run the complete 10-gate verification suite (`docs/verification.md`).
 5. Update `docs/features.md`, this roadmap if scope changes, and
    `docs/verification.md` when coverage or limitations change.
-6. For a user-visible feature or bugfix release, run
-   `npm run version:bump` exactly once. Never skip a version step.
-7. Reset the running app to a clean state and verify the protected user
-   document is unchanged.
-8. Push; the pre-push hook and GitHub Actions publication audit must pass.
+6. For a user-visible feature or bugfix release, run `npm run version:bump`
+   exactly once (and `npm run notices:generate` if dependencies changed). Never
+   skip a version step.
+7. Push; the `.githooks` pre-push hook and GitHub Actions publication audit
+   must pass.
 
-Documentation-only planning corrections do not require a version bump. A
-feature or bugfix release does.
+Documentation-only changes do not require a version bump.
 
 ## Planning change policy
 
-- A milestone status changes to `done` only when its exit criteria are met.
-- Moving an item to another milestone requires a note in this document.
+- A milestone status changes to `complete` only when all exit criteria are met.
 - Partial work stays `wip`; it is not counted as done.
-- The feature table is updated in the same change as the implementation.
-- No schedule claim is made from the raw feature count.
+- Feature tables are updated in the same change as implementation.
+- No schedule claim is made from raw feature counts.
