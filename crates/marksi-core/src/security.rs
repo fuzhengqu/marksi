@@ -99,10 +99,11 @@ impl TrustedToolsConfig {
         if is_unc_or_device_path(trimmed) {
             return Err("UNC and Windows device paths are blocked for external tools.".to_string());
         }
-        let stem = Path::new(trimmed)
-            .file_name()
-            .and_then(|n| n.to_str())
+        let stem = trimmed
+            .split(['/', '\\'])
+            .rfind(|part| !part.is_empty())
             .unwrap_or(trimmed)
+            .trim_end_matches([' ', '.'])
             .to_ascii_lowercase();
         if BLOCKED_SHELL_EXECUTABLES.contains(&stem.as_str()) {
             return Err(format!(

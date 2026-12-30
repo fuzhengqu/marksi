@@ -199,7 +199,14 @@ fn trusted_tools_blocks_shells_and_round_trips() {
     assert!(
         TrustedToolsConfig::validate_command("C:\\Windows\\System32\\powershell.exe", &[]).is_err()
     );
+    assert!(TrustedToolsConfig::validate_command(
+        "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe",
+        &[],
+    )
+    .is_err());
+    assert!(TrustedToolsConfig::validate_command("C:\\Windows\\System32\\cmd.exe.", &[]).is_err());
     assert!(TrustedToolsConfig::validate_command("/bin/sh", &[]).is_err());
+    assert!(TrustedToolsConfig::validate_command("/bin/bash/", &[]).is_err());
     assert!(TrustedToolsConfig::validate_command(r"\\attacker\share\tool.exe", &[]).is_err());
     assert!(TrustedToolsConfig::validate_command("pandoc", &["bad\narg".into()]).is_err());
     assert!(TrustedToolsConfig::validate_command("pandoc", &["--standalone".into()]).is_ok());

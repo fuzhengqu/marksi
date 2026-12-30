@@ -400,7 +400,16 @@ fn insert_tag_path(
 }
 
 fn same_note_path(a: &str, b: &str) -> bool {
-    a.replace('\\', "/").to_lowercase() == b.replace('\\', "/").to_lowercase()
+    let normalize = |path: &str| path.replace('\\', "/").to_lowercase();
+    if normalize(a) == normalize(b) {
+        return true;
+    }
+    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
+        (Ok(left), Ok(right)) => {
+            normalize(&left.to_string_lossy()) == normalize(&right.to_string_lossy())
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -429,6 +438,13 @@ mod tests {
         let backlinks = index.backlinks_for(rust_note.to_str().expect("utf8"));
         assert!(backlinks.iter().any(|m| m.linked));
         assert!(backlinks.iter().any(|m| !m.linked));
+        let noncanonical = rust_note
+            .parent()
+            .expect("parent")
+            .join(".")
+            .join("Rust Guide.md");
+        let alias_backlinks = index.backlinks_for(noncanonical.to_str().expect("utf8"));
+        assert!(alias_backlinks.iter().any(|m| m.linked));
         assert_eq!(index.notes_with_tag("dev").len(), 1);
         assert!(index.tag_tree.contains_key("dev"));
         assert!(!index.tag_tree.contains_key("2f6f62"));
