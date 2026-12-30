@@ -1,21 +1,29 @@
 use gpui::{
-    div, prelude::*, App, ClipboardItem, Context, FocusHandle, Focusable, IntoElement, Render,
-    Window,
+    div, prelude::*, px, App, ClipboardItem, Context, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Render, Window,
 };
 use marksi_core::document::Selection;
+use marksi_core::settings::{shortcut_for_event, ShortcutKeyEvent};
 use marksi_core::smart_typing::FormatCommand;
 
 use crate::actions::*;
 use crate::app_state::StudioApp;
-use crate::dialogs::render_active_modal;
-use crate::editor::render_editor_area;
-use crate::shell::{
-    statusbar::render_statusbar,
-    tabs::render_tab_bar,
-    titlebar::{render_menu_dropdown, render_titlebar},
+use crate::dialogs::{
+    handle_dialog_key_down, render_active_modal, render_toast, render_update_notice,
 };
-use crate::sidebar::render_sidebar;
-use crate::tab_state::{ActiveModal, InlinePrompt, ViewMode};
+use crate::editor::{handle_editor_key_down, render_editor_area};
+use crate::shell::{
+    menu_overlay::render_menu_overlay, statusbar::render_statusbar, titlebar::render_titlebar,
+};
+use crate::sidebar::{
+    file_op_dialog::{handle_file_op_key_down, render_file_op_dialog},
+    render_sidebar,
+};
+use crate::tab_state::{SearchScope, SidebarTab, ViewMode};
+use crate::theme::{
+    FONT_UI, SIDEBAR_WIDTH_COMPACT, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, STATUSBAR_HEIGHT,
+    TITLEBAR_HEIGHT,
+};
 
 impl Focusable for StudioApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -25,44 +33,106 @@ impl Focusable for StudioApp {
 
 impl Render for StudioApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title_now = self.window_title_text();
+        if self.last_window_title != title_now {
+            self.last_window_title = title_now.clone();
+            window.set_window_title(&title_now);
+        }
+        window.set_rem_size(px(16.0 * self.settings.zoom_level));
+        self.fullscreen = window.is_fullscreen();
+
         let pal = self.palette(window);
+        let win_w: f32 = window.viewport_size().width.into();
+        let narrow = win_w < 760.0;
+        let overlay_sidebar_w = self
+            .sidebar_width
+            .clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_COMPACT);
 
         let titlebar = render_titlebar(self, &pal, window, cx);
-        let tab_bar = render_tab_bar(self, &pal, cx);
         let sidebar = if self.sidebar_open {
             Some(render_sidebar(self, &pal, window, cx))
         } else {
             None
         };
         let editor = render_editor_area(self, &pal, window, cx);
-        let statusbar = render_statusbar(self, &pal, cx);
-        let menu_dropdown = render_menu_dropdown(self, &pal, cx);
+        let statusbar = render_statusbar(self, &pal, window, cx);
+        let menu_overlay = render_menu_overlay(self, &pal, window, cx);
+        let update_notice = render_update_notice(self, &pal, cx);
+        let toast = render_toast(self, &pal, cx);
+        let file_op = render_file_op_dialog(self, &pal, cx);
         let modal = render_active_modal(self, &pal, window, cx);
+
+        let workspace_row = if narrow {
+            let has_sb = self.sidebar_open;
+            div()
+                .id("workspace-shell")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .h_full()
+                        .min_w_0()
+                        .flex()
+                        .when(has_sb, |d| d.pl(px(overlay_sidebar_w)))
+                        .child(editor),
+                )
+        } else {
+            div()
+                .id("workspace-shell")
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .flex()
+                .when_some(sidebar, |r, sb| r.child(sb))
+                .child(editor)
+        };
 
         div()
             .id("marksi-studio-root")
             .key_context("MarksiStudio")
             .track_focus(&self.focus_handle)
-            // Global studio actions
-            .on_action(cx.listener(|this, _: &NewTab, _, cx| {
-                this.new_tab();
-                cx.notify();
-            }))
-            .on_action(cx.listener(StudioApp::on_open_file))
-            .on_action(cx.listener(StudioApp::on_open_folder))
-            .on_action(cx.listener(StudioApp::on_save_file))
-            .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
-                let idx = this.focused_tab_index();
-                this.close_tab(idx);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &NextTab, _, cx| {
-                if !this.tabs.is_empty() {
-                    this.active_tab_idx = (this.active_tab_idx + 1) % this.tabs.len();
+            .font_family(FONT_UI)
+            .on_key_down(cx.listener(Self::handle_root_key_down))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if this.dragging_sidebar {
+                    let x: f32 = event.position.x.into();
+                    this.sidebar_width = x.clamp(SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX);
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(StudioApp::on_cycle_view_mode))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this.dragging_sidebar {
+                        this.dragging_sidebar = false;
+                        this.settings.sidebar_width = this.sidebar_width.round() as u16;
+                        this.save_settings();
+                        cx.notify();
+                    }
+                }),
+            )
+            // Global actions
+            .on_action(cx.listener(StudioApp::on_new_document))
+            .on_action(cx.listener(StudioApp::on_new_window))
+            .on_action(cx.listener(StudioApp::on_open_file))
+            .on_action(cx.listener(StudioApp::on_open_folder))
+            .on_action(cx.listener(StudioApp::on_save_file))
+            .on_action(cx.listener(StudioApp::on_save_as))
+            .on_action(cx.listener(StudioApp::on_close_workspace))
+            .on_action(cx.listener(StudioApp::on_open_quick_open))
+            .on_action(cx.listener(StudioApp::on_open_workspace_search))
+            .on_action(cx.listener(StudioApp::on_insert_image))
+            .on_action(cx.listener(StudioApp::on_open_find))
+            .on_action(cx.listener(StudioApp::on_open_replace))
+            .on_action(cx.listener(StudioApp::on_toggle_sidebar))
+            .on_action(cx.listener(StudioApp::on_toggle_view_mode))
             .on_action(cx.listener(|this, _: &SetSourceMode, _, cx| {
                 this.set_view_mode(ViewMode::Source);
                 cx.notify();
@@ -71,42 +141,44 @@ impl Render for StudioApp {
                 this.set_view_mode(ViewMode::LivePreview);
                 cx.notify();
             }))
-            .on_action(cx.listener(StudioApp::on_set_reading_mode))
-            .on_action(cx.listener(StudioApp::on_toggle_split))
-            .on_action(cx.listener(StudioApp::on_toggle_sidebar))
+            .on_action(cx.listener(|this, _: &SetReadingMode, _, cx| {
+                this.set_view_mode(ViewMode::Reading);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
+                this.toggle_theme(window);
+                cx.notify();
+            }))
+            .on_action(cx.listener(StudioApp::on_toggle_fullscreen))
+            .on_action(cx.listener(StudioApp::on_toggle_always_on_top))
             .on_action(cx.listener(StudioApp::on_toggle_focus))
             .on_action(cx.listener(StudioApp::on_toggle_typewriter))
-            .on_action(cx.listener(|this, _: &ToggleReadOnly, _, cx| {
-                this.settings.read_only_mode = !this.settings.read_only_mode;
-                cx.notify();
-            }))
-            .on_action(cx.listener(StudioApp::on_cycle_theme))
-            .on_action(cx.listener(StudioApp::on_open_command_palette))
-            .on_action(cx.listener(StudioApp::on_open_quick_open))
-            .on_action(cx.listener(StudioApp::on_open_gallery))
-            .on_action(cx.listener(StudioApp::on_open_knowledge))
+            .on_action(cx.listener(StudioApp::on_toggle_read_only))
+            .on_action(cx.listener(StudioApp::on_zoom_in))
+            .on_action(cx.listener(StudioApp::on_zoom_out))
+            .on_action(cx.listener(StudioApp::on_zoom_reset))
             .on_action(cx.listener(StudioApp::on_open_settings))
             .on_action(cx.listener(StudioApp::on_open_export))
+            .on_action(cx.listener(StudioApp::on_export_image_png))
+            .on_action(cx.listener(StudioApp::on_open_pandoc_export))
+            .on_action(cx.listener(StudioApp::on_pandoc_import))
+            .on_action(cx.listener(StudioApp::on_print_pdf))
             .on_action(cx.listener(StudioApp::on_open_history))
+            .on_action(cx.listener(StudioApp::on_open_encoding))
+            .on_action(cx.listener(StudioApp::on_check_for_updates))
             .on_action(cx.listener(StudioApp::on_open_about))
-            .on_action(cx.listener(|this, _: &OpenFind, _, cx| {
-                this.active_tab_mut().find_open = true;
-                this.sidebar_open = true;
-                this.sidebar_tab = crate::tab_state::SidebarTab::Search;
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &OpenWorkspaceSearch, _, cx| {
-                this.sidebar_open = true;
-                this.sidebar_tab = crate::tab_state::SidebarTab::Search;
-                cx.notify();
-            }))
-            // Formatting & Editing actions
+            .on_action(cx.listener(StudioApp::on_quit_app))
+            // Editor formatting actions
             .on_action(cx.listener(|this, _: &FormatBold, _, cx| {
                 this.format_active(FormatCommand::Bold);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &FormatItalic, _, cx| {
                 this.format_active(FormatCommand::Italic);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FormatStrike, _, cx| {
+                this.format_active(FormatCommand::Strikethrough);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &FormatInlineCode, _, cx| {
@@ -117,50 +189,46 @@ impl Render for StudioApp {
                 this.format_active(FormatCommand::Link);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &InsertHeading1, _, cx| {
-                this.format_active(FormatCommand::Heading(1));
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &InsertHeading2, _, cx| {
-                this.format_active(FormatCommand::Heading(2));
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &InsertHeading3, _, cx| {
-                this.format_active(FormatCommand::Heading(3));
-                cx.notify();
-            }))
+            // Standard text editing actions
             .on_action(cx.listener(|this, _: &UndoEdit, _, cx| {
-                this.active_tab_mut().buffer.undo();
-                cx.notify();
+                if !this.settings.read_only_mode {
+                    this.doc_mut().buffer.undo();
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &RedoEdit, _, cx| {
-                this.active_tab_mut().buffer.redo();
-                cx.notify();
+                if !this.settings.read_only_mode {
+                    this.doc_mut().buffer.redo();
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &SelectAllText, _, cx| {
-                let tab = this.active_tab_mut();
-                let len = tab.buffer.len_bytes();
-                tab.buffer.set_selection(Selection {
+                let doc = this.doc_mut();
+                let len = doc.buffer.len_bytes();
+                doc.buffer.set_selection(Selection {
                     anchor: 0,
                     head: len,
                 });
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopySelection, _, cx| {
-                let tab = this.active_tab();
-                let sel = tab.buffer.main_selection().range();
-                let txt = tab.buffer.text();
+                let doc = this.doc();
+                let sel = doc.buffer.main_selection().range();
+                let txt = doc.buffer.text();
                 if sel.end <= txt.len() && !sel.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(txt[sel].to_string()));
                 }
             }))
             .on_action(cx.listener(|this, _: &CutSelection, _, cx| {
-                let tab = this.active_tab_mut();
-                let sel = tab.buffer.main_selection().range();
-                let txt = tab.buffer.text();
+                if this.settings.read_only_mode {
+                    return;
+                }
+                let doc = this.doc_mut();
+                let sel = doc.buffer.main_selection().range();
+                let txt = doc.buffer.text();
                 if sel.end <= txt.len() && !sel.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(txt[sel.clone()].to_string()));
-                    tab.buffer.replace_byte_range(sel, "");
+                    doc.buffer.replace_byte_range(sel, "");
                     cx.notify();
                 }
             }))
@@ -174,32 +242,40 @@ impl Render for StudioApp {
                 this.handle_backspace();
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &InsertNewline, _, cx| {
-                this.active_tab_mut().buffer.insert_at_all_cursors("\n");
-                this.active_tab_mut().sync_anchor_to_cursor();
+            .on_action(cx.listener(|this, _: &DeleteChar, _, cx| {
+                this.handle_delete();
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &InsertNewline, _, cx| {
+                if !this.settings.read_only_mode {
+                    this.doc_mut().buffer.insert_at_all_cursors("\n");
+                    this.doc_mut().sync_anchor_to_cursor();
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &InsertTab, _, cx| {
-                this.active_tab_mut().buffer.insert_at_all_cursors("  ");
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
-                this.settings.zoom_level = (this.settings.zoom_level + 0.1).min(1.6);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
-                this.settings.zoom_level = (this.settings.zoom_level - 0.1).max(0.8);
-                cx.notify();
-            }))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
-                this.settings.zoom_level = 1.0;
-                cx.notify();
+                if !this.settings.read_only_mode {
+                    this.doc_mut().buffer.insert_at_all_cursors("  ");
+                    cx.notify();
+                }
             }))
             .on_action(cx.listener(|this, _: &EscapeOverlay, _, cx| {
-                this.active_menu = None;
-                this.active_modal = ActiveModal::None;
-                this.inline_prompt = InlinePrompt::None;
-                this.active_tab_mut().editing_cell = None;
+                if this.dialogs.is_modal_open() {
+                    this.dialogs.handle_escape();
+                } else if this.file_op_modal.is_some() {
+                    this.file_op_modal = None;
+                } else if this.menu_open {
+                    this.menu_open = false;
+                    this.active_menu = None;
+                } else if this.file_actions_menu.is_some() {
+                    this.file_actions_menu = None;
+                } else if this.doc().find_open {
+                    this.doc_mut().find_open = false;
+                    this.doc_mut().replace_open = false;
+                } else {
+                    this.doc_mut().editing_cell = None;
+                    this.editor_ui.dismiss_image_context_menu();
+                }
                 cx.notify();
             }))
             .relative()
@@ -209,40 +285,113 @@ impl Render for StudioApp {
             .flex()
             .flex_col()
             .child(titlebar)
-            .child(tab_bar)
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .overflow_hidden()
-                    .flex()
-                    .when_some(sidebar, |row, sb| row.child(sb))
-                    .child(editor),
-            )
+            .child(workspace_row)
+            // Responsive overlay sidebar below 760px
+            .when(narrow && self.sidebar_open, |root| {
+                root.child(
+                    div()
+                        .id("sidebar-overlay")
+                        .absolute()
+                        .top(px(TITLEBAR_HEIGHT))
+                        .bottom(px(STATUSBAR_HEIGHT))
+                        .left_0()
+                        .shadow_lg()
+                        .child(render_sidebar(self, &pal, window, cx)),
+                )
+            })
             .child(statusbar)
-            .when_some(menu_dropdown, |root, dd| root.child(dd))
+            .when_some(menu_overlay, |root, ov| root.child(ov))
+            .when_some(update_notice, |root, notice| root.child(notice))
+            .when_some(toast, |root, t| root.child(t))
+            .when_some(file_op, |root, op| root.child(op))
             .when_some(modal, |root, m| root.child(m))
     }
 }
 
 impl StudioApp {
-    fn handle_backspace(&mut self) {
-        if self.settings.read_only_mode {
+    fn handle_root_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogs.is_modal_open() {
+            if handle_dialog_key_down(self, event, window, cx) {
+                cx.stop_propagation();
+            }
             return;
         }
-        let tab = self.active_tab_mut();
-        let sel = tab.buffer.main_selection();
-        if !sel.is_empty() {
-            tab.buffer.replace_byte_range(sel.range(), "");
-        } else if sel.head > 0 {
-            let text = tab.buffer.text();
-            let prev = text[..sel.head]
-                .char_indices()
-                .next_back()
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            tab.buffer.replace_byte_range(prev..sel.head, "");
+        if self.file_op_modal.is_some() {
+            if handle_file_op_key_down(self, event, cx) {
+                cx.stop_propagation();
+            }
+            return;
         }
-        tab.sync_anchor_to_cursor();
+
+        // Ignore application shortcuts while recording a shortcut or composing CJK IME text.
+        if !self.dialogs.is_recording_shortcut() && self.doc().marked_range.is_none() {
+            let mods = event.keystroke.modifiers;
+            if mods.control || mods.platform {
+                let sk = ShortcutKeyEvent {
+                    key: event.keystroke.key.as_str(),
+                    ctrl: mods.control,
+                    meta: mods.platform,
+                    alt: mods.alt,
+                    shift: mods.shift,
+                };
+                if let Some(cmd_id) = shortcut_for_event(&self.settings.shortcuts, &sk) {
+                    if self.dispatch_shortcut_id(cmd_id, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+            }
+        }
+
+        // Route plain typing into the sidebar search box when focused.
+        if self.sidebar_open
+            && self.sidebar_tab == SidebarTab::Search
+            && self.sidebar_search_focused
+        {
+            let mods = event.keystroke.modifiers;
+            if !mods.control && !mods.alt && !mods.platform {
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        self.sidebar_search_focused = false;
+                        self.editor_focus.focus(window, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    "backspace" => {
+                        self.sidebar_search_query.pop();
+                        if self.search_scope == SearchScope::Workspace {
+                            self.run_workspace_search();
+                        }
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    _ => {
+                        if let Some(ch) = &event.keystroke.key_char {
+                            if !ch.chars().any(char::is_control) {
+                                self.sidebar_search_query.push_str(ch);
+                                if self.search_scope == SearchScope::Workspace {
+                                    self.run_workspace_search();
+                                }
+                                cx.notify();
+                                cx.stop_propagation();
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Route editor-local key handling (Find/Replace bar, table cells, image menu).
+        if handle_editor_key_down(self, event, window, cx) {
+            cx.stop_propagation();
+        }
     }
 }

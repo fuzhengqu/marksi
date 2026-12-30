@@ -1,369 +1,479 @@
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, IntoElement};
-use marksi_core::document::Selection;
-use marksi_core::knowledge::extract_wikilinks;
+use gpui::{div, prelude::*, px, AnyElement, Context};
+use marksi_core::markdown::{resolve_text_direction, TextDirection};
 use marksi_core::strict_markdown::extract_front_matter;
-use marksi_core::table_model::parse_tables;
 
 use crate::app_state::StudioApp;
+use crate::editor::code_cards::render_fenced_block;
+use crate::editor::highlight::{find_hit_flags, wrap_live_block, LiveHighlight};
 use crate::editor::live_blocks::{
-    render_display_math_block, render_fenced_block, render_front_matter_card,
-    render_local_image_block,
+    render_display_math_block, render_front_matter_card, render_image_block,
+    render_live_footnote_def_card,
 };
-use crate::editor::table_editor::render_visual_table;
-use crate::theme::StudioPalette;
+use crate::editor::live_rows::{
+    render_live_heading, render_live_list_row, render_live_paragraph_row,
+    render_live_quote_or_alert, render_live_task_row,
+};
+use crate::editor::markdown_parse::{
+    current_focus_block_lines, is_closing_fence, is_horizontal_rule, is_mermaid_fence, is_toc_line,
+    parse_atx_heading, parse_blockquote_line, parse_opening_fence, parse_ordered_list_prefix,
+    parse_setext_underline, parse_standalone_image, parse_task_item, parse_unordered_item,
+    LIVE_MERMAID_MAX_DIAGRAMS, LIVE_PREVIEW_MAX_CHARS, LIVE_TABLE_MAX_COUNT,
+};
+use crate::editor::source_view::render_source_view;
+use crate::editor::table_editor::render_table_block;
+use crate::theme::{
+    StudioPalette, CONTENT_WIDTH_MAX, CONTENT_WIDTH_MIN, EDITOR_FONT_SIZE_MAX,
+    EDITOR_FONT_SIZE_MIN, FONT_EDITOR,
+};
 
-/// Renders Live Preview (interactive active-block editing + rich inactive blocks)
-/// or Reading Mode (distraction-free book typography) with preserved scroll anchor.
-pub fn render_live_or_reading(
+/// Renders the Live Preview editing surface 1:1 with `main:src/editor/livePreview.ts`
+/// and `assets/readme/{zh,en}/live-preview.webp`.
+pub fn render_live_view(
     app: &mut StudioApp,
-    tab_idx: usize,
-    reading_only: bool,
     pal: &StudioPalette,
     cx: &mut Context<StudioApp>,
-) -> impl IntoElement {
-    let tab = app.tabs[tab_idx.min(app.tabs.len() - 1)].clone();
-    let source = tab.buffer.text();
-    let (active_line, _) = tab.active_line_col();
+) -> AnyElement {
+    let source_rc = app.cached_source();
+    let source: &str = &source_rc;
+    if app.is_large_file() {
+        return render_source_view(app, pal, cx).into_any_element();
+    }
+
     let zoom = app.settings.zoom_level;
-    let base_px = (app.settings.editor_font_size as f32 * zoom).clamp(12.0, 28.0);
-    let tables = parse_tables(&source);
+    let base_px = (app.settings.editor_font_size as f32)
+        .clamp(EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX)
+        * zoom;
+    let col_width =
+        (app.settings.content_width as f32).clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX) * zoom;
+    let line_height_px = base_px * 1.72;
+
+    if source.is_empty() {
+        let placeholder = app.t("Start writing. Markdown is all you need.");
+        return div()
+            .id("live-pane")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&app.editor_ui.editor_scroll)
+            .bg(pal.bg)
+            .font_family(FONT_EDITOR)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .pt(px(48.0 * zoom))
+                    .pb(px(180.0 * zoom))
+                    .px(px(24.0 * zoom))
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(col_width))
+                            .px(px(8.0))
+                            .text_size(px(base_px))
+                            .text_color(pal.fg_faint)
+                            .child(placeholder),
+                    ),
+            )
+            .into_any_element();
+    }
+
+    let (active_line, _) = app.active_tab().active_line_col();
+    let strict_mode = app.settings.strict_mode;
+    let focus_mode = app.settings.focus_mode;
+    let is_rtl = resolve_text_direction(source, app.settings.text_direction) == TextDirection::Rtl;
+    let allow_rich = app.active_tab().buffer.len_chars() <= LIVE_PREVIEW_MAX_CHARS;
+    let find_matches = app.active_tab().find_matches.clone();
+    let active_match = app.active_tab().active_match;
+    let active_table = app.active_tab().active_table;
+
+    let parse = crate::editor::view_cache::cached_view_parse(app);
+    let lines: Vec<&str> = source.split('\n').collect();
+    let line_ranges = &parse.line_ranges;
+    let (focus_start, focus_end) = current_focus_block_lines(&lines, active_line);
+    let tables: &[marksi_core::table_model::TableModel] =
+        if allow_rich { &parse.tables } else { &[] };
+    let footnotes = &parse.footnotes;
+    let link_refs = &parse.link_refs;
+    let hl = LiveHighlight::new(&find_matches, active_match, line_ranges, source.len(), pal);
 
     let mut blocks: Vec<AnyElement> = Vec::new();
-    let mut skip_until_line = 0usize;
+    let mut i = 0usize;
+    let mut mermaid_count = 0usize;
+    let mut table_rendered = 0usize;
+    let mut image_counter = 0usize;
+    let mut ordered_run: Option<(usize, usize, usize)> = None;
 
-    // Collapsible YAML Front-Matter property card
-    if let Some(fm) = extract_front_matter(&source) {
-        let fm_lines = source[..fm.block_len].matches('\n').count();
-        skip_until_line = fm_lines;
-        if !fm.entries.is_empty() {
-            blocks.push(render_front_matter_card(fm.entries, pal));
+    if let Some(fm) = extract_front_matter(source) {
+        if active_line > fm.line_count {
+            let card = render_front_matter_card(app, fm.entries, pal, cx);
+            blocks.push(hl.wrap(card, false, 1, fm.line_count));
+            i = fm.line_count;
         }
     }
 
-    let lines: Vec<&str> = source.split('\n').collect();
-    let mut line_starts = Vec::with_capacity(lines.len());
-    let mut cursor = 0usize;
-    for l in &lines {
-        line_starts.push(cursor);
-        cursor += l.len() + 1;
-    }
-
-    let mut i = skip_until_line;
     while i < lines.len() {
         let line_no = i + 1;
+        let raw = lines[i].trim_end_matches('\r');
+        let trimmed = raw.trim();
+        let line_range = line_ranges.get(i).cloned().unwrap_or(0..0);
+        let line_start = line_range.start;
+        let line_end = line_range.end;
+        let dimmed = focus_mode && (line_no < focus_start || line_no > focus_end);
+        let (line_hit, line_active) =
+            find_hit_flags(&find_matches, active_match, line_start, line_end);
 
-        // 1. Visual Editable GFM Table (or clean Reading table)
-        if let Some((t_idx, table)) = tables
-            .iter()
-            .enumerate()
-            .find(|(_, t)| t.start_line == line_no)
-        {
-            blocks.push(render_visual_table(app, t_idx, table, pal, cx).into_any_element());
-            i = table.end_line;
-            continue;
+        if parse_ordered_list_prefix(raw).is_none() {
+            ordered_run = None;
         }
 
-        let raw = lines[i];
-        let trimmed = raw.trim();
+        // 1. GFM Table
+        if table_rendered < LIVE_TABLE_MAX_COUNT {
+            if let Some((t_idx, table)) = tables
+                .iter()
+                .enumerate()
+                .find(|(_, t)| t.start_line == line_no)
+            {
+                let table_active = active_line >= table.start_line
+                    && active_line <= table.end_line
+                    && active_table != Some(t_idx);
+                if !table_active {
+                    table_rendered += 1;
+                    let tbl = render_table_block(
+                        app, t_idx, table, base_px, false, footnotes, link_refs, pal, cx,
+                    );
+                    blocks.push(hl.wrap(
+                        tbl.into_any_element(),
+                        dimmed,
+                        table.start_line,
+                        table.end_line,
+                    ));
+                    i = table.end_line;
+                    continue;
+                }
+            }
+        }
 
-        // 2. Fenced Code Block or Mermaid Diagram (with live preview card)
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let fence_char = if trimmed.starts_with("```") {
-                "```"
-            } else {
-                "~~~"
-            };
-            let lang = trimmed[3..].trim().to_ascii_lowercase();
-            let start_line = line_no;
+        // 2. Fenced Code Block or Mermaid Diagram
+        if let Some((fence_ch, fence_len)) = parse_opening_fence(raw) {
+            let trimmed_start = raw.trim_start_matches(' ');
+            let info = trimmed_start[fence_len..].trim();
             let mut end_i = i + 1;
-            let mut code_lines = Vec::new();
-            while end_i < lines.len() && !lines[end_i].trim().starts_with(fence_char) {
-                code_lines.push(lines[end_i]);
+            let mut body_lines = Vec::new();
+            while end_i < lines.len()
+                && !is_closing_fence(lines[end_i].trim_end_matches('\r'), fence_ch, fence_len)
+            {
+                body_lines.push(lines[end_i].trim_end_matches('\r'));
                 end_i += 1;
             }
-            let code_body = code_lines.join("\n");
-            let is_active_block =
-                !reading_only && active_line >= start_line && active_line <= end_i + 1;
-            blocks.push(render_fenced_block(
-                app,
-                &lang,
-                code_body,
-                start_line,
-                is_active_block,
-                base_px,
-                pal,
-                cx,
-            ));
-            i = (end_i + 1).min(lines.len());
-            continue;
+            let block_end_line = (end_i + 1).min(lines.len());
+            if !(active_line >= line_no && active_line <= block_end_line) {
+                let allow_mmd = allow_rich && mermaid_count < LIVE_MERMAID_MAX_DIAGRAMS;
+                if is_mermaid_fence(info) && allow_mmd {
+                    mermaid_count += 1;
+                }
+                let card = render_fenced_block(
+                    app,
+                    info,
+                    body_lines.join("\n"),
+                    line_no,
+                    line_start,
+                    false,
+                    allow_mmd,
+                    base_px,
+                    pal,
+                    cx,
+                );
+                blocks.push(hl.wrap(card, dimmed, line_no, block_end_line));
+                i = (end_i + 1).min(lines.len());
+                continue;
+            }
         }
 
-        // 3. Display Math Block (`$$...$$`, single-line or multi-line)
+        // 3. Display Math Block `$$...$$`
         if trimmed.starts_with("$$") {
-            let start_line = line_no;
-            let (formula, end_i) = if trimmed.len() > 4 && trimmed.ends_with("$$") {
-                (trimmed[2..trimmed.len() - 2].trim().to_string(), i)
+            let (formula_opt, end_i) = if trimmed.len() > 4 && trimmed.ends_with("$$") {
+                (Some(trimmed[2..trimmed.len() - 2].trim().to_string()), i)
             } else {
                 let mut e = i + 1;
-                let mut f_lines = Vec::new();
+                let mut flines = Vec::new();
                 while e < lines.len() && !lines[e].trim().starts_with("$$") {
-                    f_lines.push(lines[e]);
+                    flines.push(lines[e].trim_end_matches('\r'));
                     e += 1;
                 }
-                (f_lines.join("\n"), e)
+                if e < lines.len() {
+                    (Some(flines.join("\n")), e)
+                } else {
+                    (None, i)
+                }
             };
-            let is_active = !reading_only && active_line >= start_line && active_line <= end_i + 1;
-            blocks.push(render_display_math_block(app, &formula, is_active, pal));
-            i = (end_i + 1).min(lines.len());
-            continue;
+            if let Some(formula) = formula_opt {
+                if !(active_line >= line_no && active_line <= end_i + 1)
+                    && allow_rich
+                    && !formula.trim().is_empty()
+                {
+                    let el = render_display_math_block(
+                        app, &formula, line_no, line_start, false, pal, cx,
+                    );
+                    blocks.push(hl.wrap(el, dimmed, line_no, end_i + 1));
+                    i = (end_i + 1).min(lines.len());
+                    continue;
+                }
+            }
         }
 
-        // 4. Local/Safe Image line `![alt](path)`
+        // 4. Footnote Definition Card
+        if let Some(def) = footnotes
+            .definitions
+            .iter()
+            .find(|d| d.start_line == line_no)
+        {
+            if !(active_line >= def.start_line && active_line <= def.end_line) {
+                let card = render_live_footnote_def_card(def, line_start, base_px, pal, cx);
+                blocks.push(hl.wrap(card, dimmed, def.start_line, def.end_line));
+                i = def.end_line;
+                continue;
+            }
+        }
+
+        // 5. Standalone Image
         if trimmed.starts_with("![") && trimmed.contains("](") {
-            if let Some(el) = render_local_image_block(app, trimmed, line_no, pal, cx) {
-                blocks.push(el);
+            if let Some((alt, src_raw, attrs)) = parse_standalone_image(trimmed) {
+                let cur_idx = image_counter;
+                image_counter += 1;
+                if line_no != active_line {
+                    let el = render_image_block(
+                        app, alt, src_raw, attrs, cur_idx, line_no, line_start, false, pal, cx,
+                    );
+                    blocks.push(wrap_live_block(el, dimmed, line_hit, line_active, pal));
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+
+        // 6. Setext Heading
+        if !trimmed.is_empty() && i + 1 < lines.len() {
+            if let Some(level) = parse_setext_underline(lines[i + 1]) {
+                if active_line != line_no
+                    && active_line != line_no + 1
+                    && !trimmed.starts_with('>')
+                    && !trimmed.starts_with('#')
+                {
+                    let el = render_live_heading(
+                        app, trimmed, level, line_no, line_end, base_px, is_rtl, footnotes,
+                        link_refs, pal, cx,
+                    );
+                    blocks.push(hl.wrap(el, dimmed, line_no, line_no + 1));
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+
+        // 7. ATX Heading
+        if let Some((level, _, title)) = parse_atx_heading(raw, strict_mode) {
+            if line_no != active_line {
+                let el = render_live_heading(
+                    app, title, level, line_no, line_end, base_px, is_rtl, footnotes, link_refs,
+                    pal, cx,
+                );
+                blocks.push(wrap_live_block(el, dimmed, line_hit, line_active, pal));
                 i += 1;
                 continue;
             }
         }
 
-        // 5. Headings H1–H6 (zero-jump active-line raw syntax reveal vs rich heading)
-        let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
-        if (1..=6).contains(&hashes) && trimmed.as_bytes().get(hashes) == Some(&b' ') {
-            let is_active = !reading_only && line_no == active_line;
-            let text = if is_active {
-                raw.to_string()
-            } else {
-                trimmed[hashes + 1..].trim().to_string()
-            };
-            let h_size = match hashes {
-                1 => base_px * 1.9,
-                2 => base_px * 1.48,
-                3 => base_px * 1.24,
-                _ => base_px * 1.08,
-            };
-            let line_end = line_starts[i] + raw.len();
-            let mut h = div()
-                .id(("live-h", line_no))
-                .mt(px(if hashes == 1 { 10.0 } else { 18.0 }))
-                .mb(px(6.0))
-                .text_size(px(h_size))
-                .font_weight(FontWeight::BOLD)
-                .text_color(if is_active { pal.accent } else { pal.fg })
+        // 8. Horizontal Rule
+        if is_horizontal_rule(trimmed) && line_no != active_line {
+            let rule = div()
+                .id(("live-hr", line_no))
+                .w_full()
+                .h(px(base_px * 1.4))
+                .flex()
+                .items_center()
                 .cursor_text()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let idx = tab_idx.min(this.tabs.len() - 1);
-                    let t = &mut this.tabs[idx];
-                    t.buffer.set_selection(Selection::caret(line_end));
-                    t.scroll_anchor_line = line_no;
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.activate_live_line(line_no, line_start);
+                    this.editor_focus.focus(window, cx);
                     cx.notify();
                 }))
-                .child(text);
-            if hashes == 1 {
-                h = h.pb(px(6.0)).border_b_1().border_color(pal.border);
+                .child(div().w_full().h(px(1.0)).bg(pal.border))
+                .into_any_element();
+            blocks.push(wrap_live_block(rule, dimmed, line_hit, line_active, pal));
+            i += 1;
+            continue;
+        }
+
+        // 9. Task List Item
+        if let Some((indent, checked, body)) = parse_task_item(raw) {
+            if line_no != active_line {
+                let row = render_live_task_row(
+                    app,
+                    indent,
+                    checked,
+                    body,
+                    line_no,
+                    line_end,
+                    base_px,
+                    line_height_px,
+                    allow_rich,
+                    footnotes,
+                    link_refs,
+                    pal,
+                    cx,
+                );
+                blocks.push(wrap_live_block(row, dimmed, line_hit, line_active, pal));
+                i += 1;
+                continue;
             }
-            blocks.push(h.into_any_element());
-            i += 1;
-            continue;
         }
 
-        // 6. Interactive Task Checkbox (`- [ ] ` / `- [x] `)
-        if let Some((checked, rest)) = parse_task_line(trimmed) {
-            blocks.push(
-                div()
-                    .id(("live-task", line_no))
-                    .py(px(3.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id(("task-box", line_no))
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .rounded(px(4.0))
-                            .cursor_pointer()
-                            .border_1()
-                            .border_color(if checked { pal.accent } else { pal.border })
-                            .bg(if checked { pal.accent } else { pal.bg_elevated })
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_xs()
-                            .text_color(pal.bg_elevated)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.settings.read_only_mode {
-                                    let idx = tab_idx.min(this.tabs.len() - 1);
-                                    this.tabs[idx].toggle_task_on_line(line_no);
-                                    cx.notify();
-                                }
-                            }))
-                            .child(if checked { "✓" } else { "" }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(base_px))
-                            .text_color(if checked { pal.fg_muted } else { pal.fg })
-                            .child(rest.to_string()),
-                    )
-                    .into_any_element(),
-            );
-            i += 1;
-            continue;
+        // 10. Unordered List Item
+        if let Some((indent, body)) = parse_unordered_item(raw) {
+            if line_no != active_line {
+                let row = render_live_list_row(
+                    app,
+                    indent,
+                    "•".to_string(),
+                    false,
+                    body,
+                    line_no,
+                    line_end,
+                    base_px,
+                    line_height_px,
+                    allow_rich,
+                    footnotes,
+                    link_refs,
+                    pal,
+                    cx,
+                );
+                blocks.push(wrap_live_block(row, dimmed, line_hit, line_active, pal));
+                i += 1;
+                continue;
+            }
         }
 
-        // 7. Blockquote & GitHub Alerts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!CAUTION]`)
-        if let Some(q) = trimmed.strip_prefix('>') {
-            let inner = q.trim();
-            let accent = if inner.starts_with("[!NOTE]") {
-                pal.alert_note
-            } else if inner.starts_with("[!TIP]") {
-                pal.alert_tip
-            } else if inner.starts_with("[!WARNING]") {
-                pal.alert_warning
-            } else if inner.starts_with("[!CAUTION]") {
-                pal.alert_caution
-            } else {
-                pal.accent
+        // 11. Ordered List Item
+        if let Some((indent, num, delim, body)) = parse_ordered_list_prefix(raw) {
+            let display_num = match ordered_run {
+                Some((prev_ind, start, step)) if prev_ind == indent => {
+                    ordered_run = Some((indent, start, step + 1));
+                    start + step + 1
+                }
+                _ => {
+                    ordered_run = Some((indent, num.max(1), 0));
+                    num.max(1)
+                }
             };
-            blocks.push(
-                div()
-                    .my(px(4.0))
-                    .pl(px(12.0))
-                    .py(px(4.0))
-                    .border_l_3()
-                    .border_color(accent)
-                    .bg(pal.bg_elevated)
-                    .rounded_r(px(6.0))
-                    .text_size(px(base_px * 0.96))
-                    .text_color(pal.fg_muted)
-                    .child(inner.to_string())
-                    .into_any_element(),
-            );
-            i += 1;
-            continue;
+            if line_no != active_line {
+                let row = render_live_list_row(
+                    app,
+                    indent,
+                    format!("{display_num}{delim}"),
+                    true,
+                    body,
+                    line_no,
+                    line_end,
+                    base_px,
+                    line_height_px,
+                    allow_rich,
+                    footnotes,
+                    link_refs,
+                    pal,
+                    cx,
+                );
+                blocks.push(wrap_live_block(row, dimmed, line_hit, line_active, pal));
+                i += 1;
+                continue;
+            }
         }
 
-        // 8. Horizontal Rule
-        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-            blocks.push(
-                div()
-                    .my(px(14.0))
-                    .w_full()
-                    .h(px(1.0))
-                    .bg(pal.border)
-                    .into_any_element(),
-            );
-            i += 1;
-            continue;
+        // 12. Blockquote & GitHub Alerts
+        if let Some((depth, inner)) = parse_blockquote_line(raw) {
+            if line_no != active_line {
+                let el = render_live_quote_or_alert(
+                    app,
+                    raw,
+                    depth,
+                    inner,
+                    line_no,
+                    line_start,
+                    line_end,
+                    base_px,
+                    line_height_px,
+                    allow_rich,
+                    footnotes,
+                    link_refs,
+                    pal,
+                    cx,
+                );
+                blocks.push(wrap_live_block(el, dimmed, line_hit, line_active, pal));
+                i += 1;
+                continue;
+            }
         }
 
-        // 9. Empty line spacer
+        // 13. Empty line spacer
         if trimmed.is_empty() {
-            blocks.push(div().h(px(10.0)).into_any_element());
+            blocks.push(div().h(px(line_height_px * 0.65)).into_any_element());
             i += 1;
             continue;
         }
 
-        // 10. Rich paragraph line with clickable `[[WikiLinks]]` pills & Find highlight
-        let is_active = !reading_only && line_no == active_line;
-        let line_start = line_starts[i];
-        let line_end = line_start + raw.len();
-        let has_hit = tab
-            .find_matches
+        // 14. Active line (raw source) or inactive prose paragraph
+        let is_active = line_no == active_line;
+        let has_hit = find_matches
             .iter()
-            .any(|r| r.start < line_end && r.end > line_start);
-        let wikilinks = extract_wikilinks(raw);
+            .any(|r| r.start < line_range.end && r.end > line_range.start);
+        let is_active_hit = find_matches
+            .get(active_match)
+            .is_some_and(|r| r.start < line_range.end && r.end > line_range.start);
+        let row = render_live_paragraph_row(
+            app,
+            raw,
+            line_no,
+            line_end,
+            is_active,
+            is_toc_line(trimmed),
+            has_hit,
+            is_active_hit,
+            base_px,
+            line_height_px,
+            is_rtl,
+            allow_rich,
+            footnotes,
+            link_refs,
+            pal,
+            cx,
+        );
 
-        let mut para = div()
-            .id(("live-p", line_no))
-            .py(px(3.0))
-            .px(px(4.0))
-            .rounded(px(4.0))
-            .bg(if has_hit {
-                pal.find_hit
-            } else if is_active {
-                pal.accent_soft
-            } else {
-                pal.bg
-            })
-            .cursor_text()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let idx = tab_idx.min(this.tabs.len() - 1);
-                let t = &mut this.tabs[idx];
-                t.buffer.set_selection(Selection::caret(line_end));
-                t.scroll_anchor_line = line_no;
-                cx.notify();
-            }))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(base_px))
-                    .text_color(if app.settings.focus_mode && !is_active && !reading_only {
-                        pal.fg_muted
-                    } else {
-                        pal.fg
-                    })
-                    .child(raw.to_string()),
-            );
-
-        for (w_idx, wl) in wikilinks.into_iter().enumerate() {
-            let target = wl.target.clone();
-            let heading = wl.heading.clone();
-            let label = wl.alias.unwrap_or_else(|| wl.target.clone());
-            para = para.child(
-                div()
-                    .id(("wikilink-pill", line_no * 100 + w_idx))
-                    .px(px(7.0))
-                    .py(px(1.0))
-                    .rounded(px(5.0))
-                    .cursor_pointer()
-                    .bg(pal.accent_soft)
-                    .text_xs()
-                    .text_color(pal.accent)
-                    .hover(|s| s.bg(pal.accent).text_color(pal.bg_elevated))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let _ = this.open_wikilink(&target, heading.as_deref());
-                        cx.notify();
-                    }))
-                    .child(format!("↗ {label}")),
-            );
-        }
-
-        blocks.push(para.into_any_element());
+        blocks.push(wrap_live_block(row, dimmed, line_hit, line_active, pal));
         i += 1;
     }
 
     div()
-        .id(("live-pane", tab_idx))
+        .id("live-pane")
         .size_full()
+        .overflow_y_scroll()
+        .track_scroll(&app.editor_ui.editor_scroll)
         .bg(pal.bg)
-        .flex()
-        .justify_center()
-        .px(px(28.0))
-        .py(px(24.0))
+        .font_family(FONT_EDITOR)
         .child(
             div()
                 .w_full()
-                .max_w(px(820.0))
                 .flex()
-                .flex_col()
-                .children(blocks),
+                .justify_center()
+                .pt(px(48.0 * zoom))
+                .pb(px(180.0 * zoom))
+                .px(px(24.0 * zoom))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(col_width))
+                        .flex()
+                        .flex_col()
+                        .children(blocks),
+                ),
         )
-}
-
-fn parse_task_line(trimmed: &str) -> Option<(bool, &str)> {
-    if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-        return Some((false, rest));
-    }
-    if let Some(rest) = trimmed
-        .strip_prefix("- [x] ")
-        .or_else(|| trimmed.strip_prefix("- [X] "))
-    {
-        return Some((true, rest));
-    }
-    None
+        .into_any_element()
 }

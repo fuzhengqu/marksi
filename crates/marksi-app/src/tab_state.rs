@@ -1,11 +1,14 @@
-use std::collections::HashSet;
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use marksi_core::document::{DocumentBuffer, LineEnding, Selection};
-use marksi_core::markdown::{compute_text_stats, extract_outline, OutlineItem, TextStats};
+use marksi_core::markdown::{compute_rope_stats, extract_outline, OutlineItem, TextStats};
 use marksi_core::table_model::{parse_tables, ColumnAlign, TableModel};
 use regex::RegexBuilder;
+
+pub const LARGE_FILE_CHARS: usize = 500_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewMode {
@@ -15,90 +18,96 @@ pub enum ViewMode {
 }
 
 impl ViewMode {
-    pub fn cycle(self) -> Self {
+    /// Mirrors `toggleViewMode` in `main:src/store/useAppStore.ts`:
+    /// toggles between Source and LivePreview (and returns to Source from Reading).
+    pub fn toggle_source_preview(self) -> Self {
         match self {
             Self::Source => Self::LivePreview,
-            Self::LivePreview => Self::Reading,
-            Self::Reading => Self::Source,
+            Self::LivePreview | Self::Reading => Self::Source,
+        }
+    }
+
+    pub fn to_core(self) -> marksi_core::settings::ViewMode {
+        match self {
+            Self::Source => marksi_core::settings::ViewMode::Source,
+            Self::LivePreview => marksi_core::settings::ViewMode::Preview,
+            Self::Reading => marksi_core::settings::ViewMode::Reading,
+        }
+    }
+
+    pub fn from_core(mode: marksi_core::settings::ViewMode) -> Self {
+        match mode {
+            marksi_core::settings::ViewMode::Source => Self::Source,
+            marksi_core::settings::ViewMode::Preview => Self::LivePreview,
+            marksi_core::settings::ViewMode::Reading => Self::Reading,
         }
     }
 }
 
+/// Exact 3 sidebar tabs from `main:src/types.ts` (`"files" | "outline" | "search"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarTab {
     Files,
     Outline,
     Search,
-    Knowledge,
-    Gallery,
 }
 
+/// Exact search scopes from `main:src/types.ts` (`"document" | "workspace"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GalleryFilter {
-    All,
-    CurrentNote,
-    Orphan,
+pub enum SearchScope {
+    Document,
+    Workspace,
 }
 
+/// Exact 5 overlay menu bar sections from `main:src/components/MenuOverlay.tsx`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuSection {
     File,
     Edit,
-    Paragraph,
     Format,
     View,
-    Themes,
     Help,
 }
 
+/// Exact copy formats from `main:src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PaneId {
-    Primary,
-    Secondary,
+pub enum CopyFormat {
+    Markdown,
+    Html,
+    Text,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct LightboxState {
-    pub path: PathBuf,
-    pub relative_path: String,
-    pub name: String,
-    pub size: u64,
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    pub zoom: f32,
+/// Exact toast tones from `main:src/types.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastTone {
+    Info,
+    Success,
+    Error,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ActiveModal {
-    None,
-    CommandPalette {
-        query: String,
-        selected: usize,
-        files_only: bool,
-    },
-    Lightbox(LightboxState),
-    Export {
-        selected_format: String,
-        status: Option<String>,
-    },
-    History {
-        selected_idx: usize,
-    },
-    Settings {
-        tab: usize,
-    },
-    About {
-        update_status: Option<String>,
-    },
+/// Sidebar file-operation kinds matching `main:src/lib/fileOps.ts`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileOpKind {
+    Rename,
+    Duplicate,
+    Move,
+    Delete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InlinePrompt {
-    None,
-    NewNote { value: String },
-    NewFolder { value: String },
-    RenameFile { target: PathBuf, value: String },
-    RenameAsset { target: PathBuf, value: String },
+pub struct FileOpTarget {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileOpModal {
+    pub kind: FileOpKind,
+    pub target: FileOpTarget,
+    pub value: String,
+    pub error: Option<String>,
+    pub busy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -111,10 +120,10 @@ pub struct DocTab {
     pub encoding: String,
     pub line_ending: LineEnding,
     pub has_bom: bool,
-    pub pinned: bool,
+    pub had_errors: bool,
+    pub modified_ms: Option<u64>,
     pub scroll_anchor_line: usize,
     pub marked_range: Option<Range<usize>>,
-    pub folded_lines: HashSet<usize>,
     pub active_table: Option<usize>,
     pub editing_cell: Option<(usize, usize)>,
     pub table_cell_draft: String,
@@ -124,9 +133,15 @@ pub struct DocTab {
     pub replace_query: String,
     pub find_case: bool,
     pub find_regex: bool,
+    pub find_whole_word: bool,
     pub find_matches: Vec<Range<usize>>,
     pub active_match: usize,
+    /// Per-revision caches for status-bar statistics and outline extraction.
+    stats_cache: RefCell<Option<(u64, TextStats)>>,
+    outline_cache: OutlineCache,
 }
+
+type OutlineCache = RefCell<Option<(u64, bool, Rc<Vec<OutlineItem>>)>>;
 
 impl DocTab {
     pub fn untitled(id: u64, title: impl Into<String>, content: &str) -> Self {
@@ -139,10 +154,10 @@ impl DocTab {
             encoding: "UTF-8".to_string(),
             line_ending: LineEnding::Lf,
             has_bom: false,
-            pinned: false,
+            had_errors: false,
+            modified_ms: None,
             scroll_anchor_line: 1,
             marked_range: None,
-            folded_lines: HashSet::new(),
             active_table: None,
             editing_cell: None,
             table_cell_draft: String::new(),
@@ -152,8 +167,11 @@ impl DocTab {
             replace_query: String::new(),
             find_case: false,
             find_regex: false,
+            find_whole_word: false,
             find_matches: Vec::new(),
             active_match: 0,
+            stats_cache: RefCell::new(None),
+            outline_cache: RefCell::new(None),
         }
     }
 
@@ -165,23 +183,24 @@ impl DocTab {
         self.saved_revision = self.buffer.revision();
     }
 
+    pub fn mark_dirty(&mut self) {
+        self.saved_revision = self.buffer.revision().wrapping_add(1);
+    }
+
     pub fn text(&self) -> String {
         self.buffer.text()
+    }
+
+    pub fn is_large_file(&self, optimizations_enabled: bool) -> bool {
+        optimizations_enabled && self.buffer.len_chars() >= LARGE_FILE_CHARS
     }
 
     /// 1-based `(line, col_chars)` of the primary cursor.
     pub fn active_line_col(&self) -> (usize, usize) {
         let head = self.buffer.main_selection().head;
-        let text = self.buffer.text();
-        let clamped = head.min(text.len());
-        let line = text[..clamped].bytes().filter(|&b| b == b'\n').count() + 1;
-        let line_start = text[..clamped].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let col = text[line_start..clamped].chars().count() + 1;
-        (line, col)
+        self.buffer.line_col_of_byte(head)
     }
 
-    /// Keeps `scroll_anchor_line` aligned with the active cursor line so switching
-    /// Source <-> Live Preview <-> Reading preserves the exact reading block.
     pub fn sync_anchor_to_cursor(&mut self) {
         let (line, _) = self.active_line_col();
         self.scroll_anchor_line = line.max(1);
@@ -202,25 +221,31 @@ impl DocTab {
     }
 
     pub fn full_stats(&self) -> TextStats {
-        compute_text_stats(&self.buffer.text())
+        let revision = self.buffer.revision();
+        if let Some((cached_rev, stats)) = *self.stats_cache.borrow() {
+            if cached_rev == revision {
+                return stats;
+            }
+        }
+        let stats = compute_rope_stats(self.buffer.rope());
+        *self.stats_cache.borrow_mut() = Some((revision, stats));
+        stats
     }
 
-    pub fn selected_stats(&self) -> Option<TextStats> {
-        let sel = self.buffer.main_selection();
-        if sel.is_empty() {
-            return None;
+    pub fn outline_arc(&self, strict_mode: bool) -> Rc<Vec<OutlineItem>> {
+        let revision = self.buffer.revision();
+        if let Some((cached_rev, cached_strict, items)) = &*self.outline_cache.borrow() {
+            if *cached_rev == revision && *cached_strict == strict_mode {
+                return items.clone();
+            }
         }
-        let text = self.buffer.text();
-        let r = sel.range();
-        if r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end) {
-            Some(compute_text_stats(&text[r]))
-        } else {
-            None
-        }
+        let items = Rc::new(extract_outline(&self.buffer.text(), strict_mode));
+        *self.outline_cache.borrow_mut() = Some((revision, strict_mode, items.clone()));
+        items
     }
 
     pub fn outline(&self, strict_mode: bool) -> Vec<OutlineItem> {
-        extract_outline(&self.buffer.text(), strict_mode)
+        self.outline_arc(strict_mode).as_ref().clone()
     }
 
     pub fn recompute_find_matches(&mut self) {
@@ -230,10 +255,15 @@ impl DocTab {
             return;
         }
         let source = self.buffer.text();
-        let pat = if self.find_regex {
+        let base = if self.find_regex {
             self.find_query.clone()
         } else {
             regex::escape(&self.find_query)
+        };
+        let pat = if self.find_whole_word {
+            format!(r"\b(?:{base})\b")
+        } else {
+            base
         };
         if let Ok(re) = RegexBuilder::new(&pat)
             .case_insensitive(!self.find_case)
@@ -266,6 +296,34 @@ impl DocTab {
             head: r.end,
         });
         self.sync_anchor_to_cursor();
+    }
+
+    pub fn replace_current_match(&mut self) -> bool {
+        if self.find_matches.is_empty() {
+            return false;
+        }
+        let idx = self.active_match.min(self.find_matches.len() - 1);
+        let range = self.find_matches[idx].clone();
+        let repl = self.replace_query.clone();
+        self.buffer.replace_byte_range(range, &repl);
+        self.recompute_find_matches();
+        self.sync_anchor_to_cursor();
+        true
+    }
+
+    pub fn replace_all_matches(&mut self) -> usize {
+        if self.find_matches.is_empty() {
+            return 0;
+        }
+        let count = self.find_matches.len();
+        let repl = self.replace_query.clone();
+        let ranges: Vec<Range<usize>> = self.find_matches.iter().rev().cloned().collect();
+        for range in ranges {
+            self.buffer.replace_byte_range(range, &repl);
+        }
+        self.recompute_find_matches();
+        self.sync_anchor_to_cursor();
+        count
     }
 
     pub fn toggle_task_on_line(&mut self, line_1based: usize) -> bool {
@@ -342,6 +400,7 @@ impl DocTab {
         })
     }
 
+    #[allow(dead_code)]
     pub fn cycle_table_align(&mut self, table_idx: usize, col: usize) -> bool {
         self.mutate_table(table_idx, |t| {
             let next = t
@@ -352,5 +411,27 @@ impl DocTab {
                 .cycle();
             t.set_alignment(col, next);
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caches_stats_and_outline_until_revision_changes() {
+        let mut tab = DocTab::untitled(1, "t.md", "# A\n\nbody\n");
+        let first_outline = tab.outline_arc(true);
+        let second_outline = tab.outline_arc(true);
+        assert!(Rc::ptr_eq(&first_outline, &second_outline));
+        assert_eq!(first_outline[0].text, "A");
+        assert_eq!(tab.full_stats().words, 2);
+
+        tab.buffer.insert_at_all_cursors("# B\n");
+        let updated_outline = tab.outline_arc(true);
+        assert!(!Rc::ptr_eq(&first_outline, &updated_outline));
+        assert_eq!(tab.full_stats().words, 3);
+        let strict_outline = tab.outline_arc(false);
+        assert!(!Rc::ptr_eq(&updated_outline, &strict_outline));
     }
 }

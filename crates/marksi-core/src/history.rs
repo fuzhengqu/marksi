@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -72,6 +72,12 @@ pub struct ActiveDocumentRegistry {
 }
 
 impl ActiveDocumentRegistry {
+    /// Process-wide registry shared by every editor window in this process.
+    pub fn global() -> &'static Self {
+        static GLOBAL: OnceLock<ActiveDocumentRegistry> = OnceLock::new();
+        GLOBAL.get_or_init(Self::default)
+    }
+
     pub fn try_acquire(&self, path: &str) -> bool {
         let key = normalize_document_path(path);
         self.open_paths

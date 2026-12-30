@@ -46,10 +46,9 @@ jobs:
             libvulkan-dev \
             libfontconfig1-dev
 
-      - name: Install Rust stable
+      - name: Install pinned Rust toolchain
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup show
 
       - name: Cache Cargo registry
         uses: actions/cache@v4

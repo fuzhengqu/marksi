@@ -12,7 +12,6 @@ edition = "2021"
 license = "MIT"
 authors = ["MarkSI contributors"]
 repository = "https://github.com/fuzhengqu/marksi"
-homepage = "https://github.com/fuzhengqu/marksi"
 description = "MarkSI - a focused, native Markdown studio for Windows and Linux"
 
 [workspace.dependencies]
@@ -22,9 +21,10 @@ chardetng = "0.1"
 comrak = { version = "1.4", default-features = false, features = ["attributes", "shortcodes"] }
 dunce = "1.0"
 encoding_rs = "0.8"
+flate2 = "1.1"
 getrandom = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
-latex-rust = "3.1"
+latex-rust = "4.0"
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 notify = { version = "9.0", default-features = false }
 open = "5.3"
@@ -39,12 +39,12 @@ sha2 = "0.10"
 smallvec = "1.15"
 syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
 tempfile = "3.20"
+ttf-parser = "0.25"
 unicode-width = "0.2"
 ureq = { version = "3.6", default-features = false, features = ["native-tls", "gzip"] }
 url = "2.5"
 walkdir = "2.5"
 ammonia = "4.2"
-arboard = "3.7"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
 windows-sys = { version = "0.59", features = [

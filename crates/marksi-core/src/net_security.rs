@@ -13,6 +13,17 @@ const MAX_REDIRECTS: usize = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 const GLOBAL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Stable SHA-256 cache stem for a remote image URL.
+pub fn remote_image_cache_stem(url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(url.as_bytes());
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
 /// Returns `true` if `ip` belongs to loopback, private, link-local, CGNAT,
 /// multicast, documentation, broadcast, unspecified, or IPv4-mapped private space.
 pub fn is_private_ip(ip: IpAddr) -> bool {

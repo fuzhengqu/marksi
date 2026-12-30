@@ -2,11 +2,11 @@
 
 ## Goals
 
-MarkSI 0.73 is a local-first, pure-Rust native desktop Markdown studio for
-Windows 10/11 and mainstream Linux distributions. It targets comprehensive
-Markdown editing, knowledge management, asset management, and offline export
-with a distinct visual identity, zero WebView/React/Node runtime dependencies,
-and an independently written, security-hardened Rust codebase.
+MarkSI 0.73 is a local-first, pure-Rust native desktop Markdown editor for
+Windows 10/11 and mainstream Linux distributions. It preserves MarkSI's
+original content-first UI, layout, color tokens, menus, dialogs, and shortcuts
+1:1 while replacing the legacy WebView/React/Tauri runtime with a pure-Rust +
+GPUI 0.3 engine and defense-in-depth security hardening.
 
 ## 3-crate workspace architecture
 
@@ -14,10 +14,13 @@ and an independently written, security-hardened Rust codebase.
 +----------------------------------------------------------------------+
 | crates/marksi-app (binary: `marksi`, GPUI 0.3 native UI)             |
 |   Windows: Direct3D 11   |   Linux: Wayland / X11 + wgpu             |
-|   Shell (40px title bar, 34px tab bar, 28px status bar, Split View)  |
-|   5-mode resizable sidebar (Files/Outline/Search/Knowledge/Gallery)  |
-|   3-mode editor (Source / Live Preview / Reading), Visual GFM Tables |
-|   Overlays (Floating Bubble Toolbar, /, [[, #, : popups) & Dialogs   |
+|   Original shell: 38px TitleBar, single-row MenuOverlay,             |
+|                   270px 3-tab Sidebar (Files / Outline / Search),    |
+|                   centered 860px editor column, 30px StatusBar       |
+|   3-mode writing surface (Source / Live Preview / Reading)           |
+|   Original modals (Settings + Shortcuts, Export, Encoding, Pandoc,   |
+|                    History, QuickOpen, DraftRecovery, Update, About, |
+|                    Image Lightbox, Toast)                            |
 |   Native IME (`EntityInputHandler`) & Headless `#[gpui::test]` suite |
 +----------------------------------+-----------------------------------+
                                    |
@@ -30,15 +33,16 @@ and an independently written, security-hardened Rust codebase.
 |   `mermaid-rs-renderer` SVG   |         |   Security & SSRF fetcher  |
 |   `syntect 5.3` highlighting  |         |   Single-instance CSPRNG   |
 |   `ammonia 4.2` + CSP HTML5   |         |   Workspace & Unicode search|
-|   `pdf-writer 0.16` PDF 1.7   |         |   Knowledge (`[[Wiki]]`/tag)|
-|   `resvg 0.49` high-DPI PNG   |         |   Gallery & OS Recycle Bin |
-|   Optional Pandoc wrapper     |         |   Visual GFM `TableModel`  |
-+-------------------------------+         |   Smart typing & paste     |
-                                          |   Local history & settings |
+|   `pdf-writer 0.16` PDF 1.7   |         |   OS Recycle Bin / Trash   |
+|   `resvg 0.49` high-DPI PNG   |         |   GFM `TableModel`         |
+|   Optional Pandoc wrapper     |         |   Smart typing & paste     |
++-------------------------------+         |   Local history & settings |
+                                          |   3-locale i18n dictionary |
                                           +----------------------------+
 
-vendored GPU UI patches: vendor/{gpui,gpui-macros,gpui_platform_linux}
-governance scripts:      scripts/ (zero-dependency Node.js 22 only)
+vendored GPUI 0.3.0 crates: vendor/{gpui,gpui-macros,gpui_platform_linux}
+pinned toolchain:           rust-toolchain.toml (Rust 1.101.0 + clippy/rustfmt)
+governance scripts:         scripts/ (zero-dependency Node.js 22 only)
 ```
 
 ### Modularity discipline
@@ -46,11 +50,11 @@ governance scripts:      scripts/ (zero-dependency Node.js 22 only)
 Every `.rs` source file under `crates/` is kept at or below **500 lines**.
 Features split cleanly by responsibility (`document.rs` / `document_io.rs`,
 `security.rs` / `net_security.rs`, `settings.rs` / `custom_themes.rs`,
-`smart_typing.rs` / `smart_typing_catalog.rs`, `workspace.rs` /
-`workspace_search.rs`, `app_state.rs` / `app_state_ops.rs`, per-panel sidebar
-modules, per-dialog modal modules). `crates/marksi-core` has zero dependency on
-GPUI so all domain, security, and parsing logic remains fast to test headlessly
-across platforms.
+`i18n.rs` + per-locale tables, `smart_typing.rs` / `smart_typing_catalog.rs`,
+`workspace.rs` / `workspace_search.rs`, `app_state.rs` / `app_state_ops.rs`,
+per-panel sidebar modules, and per-dialog modal modules). `crates/marksi-core`
+has zero dependency on GPUI so all domain, security, localization, and parsing
+logic remains fast to test headlessly across platforms.
 
 ## Canonical document engine (`marksi-core::document`)
 
@@ -65,20 +69,23 @@ HTML-to-Markdown round trip is ever used for editing.
 - **Encoding & EOL preservation (`document_io.rs`)**: opening a file inspects
   BOM markers (`UTF-8 BOM`, `UTF-16 LE/BE`) and falls back to `chardetng` +
   `encoding_rs` decoding; line endings normalize to LF inside the buffer while
-  remembering original `LF` or `CRLF`. Explicit reopen (`Reopen with encoding`)
-  decodes read-only without touching disk.
+  remembering original `LF` or `CRLF`. Explicit reopen (`File > Reopen with
+  encoding`) decodes read-only without touching disk.
 - **Atomic writes**: `write_atomic` writes to a temporary file in the target
   directory and atomically replaces the destination so interrupted writes never
   truncate the original document.
-- **Duplicate-open protection**: `ActiveDocumentRegistry` tracks open canonical
-  paths in-process to prevent silent concurrent overwrites across tabs/windows.
+- **Duplicate-open protection**: a process-wide `ActiveDocumentRegistry::global()`
+  tracks open canonical paths across all windows and checks them on open, save,
+  and rename, releasing them when the owning window closes to prevent silent
+  concurrent overwrites.
 
 ## Security architecture
 
 MarkSI is designed around defense-in-depth for opening untrusted Markdown
-documents from arbitrary repositories or downloads.
+documents from arbitrary repositories or downloads. Six core security controls
+protect the pure-Rust engine:
 
-### Zero WebView DOM and IPC XSS surface
+### 1. Zero WebView DOM and IPC XSS surface
 
 Moving to pure-Rust + GPUI 0.3 eliminates WebView2, WebKitGTK, Chromium DOM,
 JavaScript execution, and frontend/backend IPC serialization surfaces. All
@@ -88,7 +95,7 @@ HTML5 export, user HTML passes through Servo's `ammonia` strict tag/attribute
 allowlist and the exported document enforces a strict `Content-Security-Policy`
 (`default-src 'none'; img-src data: https: http:; style-src 'unsafe-inline';`).
 
-### Windows UNC/SMB Net-NTLMv2 zero-click leak defense
+### 2. Windows UNC/SMB Net-NTLMv2 zero-click leak defense
 
 `marksi_core::security::is_unc_or_device_path` inspects raw asset and tool
 paths **before any filesystem syscall** (`stat`, `canonicalize`, `open`),
@@ -105,7 +112,7 @@ canonicalizes paths with `dunce::canonicalize` and enforces strict containment
 within the active document directory, open workspace root, or configured local
 image root. Requests with no active root or escaping via `..` are rejected.
 
-### SSRF-hardened remote image fetcher (`marksi-core::net_security`)
+### 3. SSRF-hardened remote image fetcher (`marksi-core::net_security`)
 
 Remote HTTP(S) image loading is **off by default**. When opted in,
 `fetch_remote_image_hardened` uses pure-Rust `ureq 3.6` with OS native TLS and
@@ -133,7 +140,14 @@ enforces five layers of protection:
    `<iframe>`, `<object>`, `<embed>`, event handlers, `javascript:`/`vbscript:`/
    `data:text/html`, and remote `href` attributes).
 
-### Typed JSON custom themes (`marksi-core::custom_themes`)
+Fetched images are written under the app-data `remote-image-cache` directory
+using SHA-256-derived filenames so render frames resolve cached bytes without
+blocking on the network; failed requests are memoized per session and failures
+are cleared when the opt-in setting toggles. Relative remote image URLs join
+onto an optional `image_root_url` root, and local asset classification marks
+UNC/device and remote `file://` forms unsafe before rendering.
+
+### 4. Typed JSON custom themes (`marksi-core::custom_themes`)
 
 Custom themes under the app-data `themes/` folder (capped at 48 files, 256 KB
 each) are parsed as typed `CustomThemePalette` JSON records whose 11 color
@@ -144,7 +158,7 @@ Legacy `.css` files in the folder are safely imported via
 `import_safe_legacy_css_tokens`, which extracts only literal `--token: #RRGGBB`
 lines and ignores everything else.
 
-### Single-instance loopback IPC (`marksi-core::single_instance`)
+### 5. Single-instance loopback IPC (`marksi-core::single_instance`)
 
 The primary process binds `127.0.0.1:0` and writes `single-instance.json`
 (mode `0600` on Unix) containing the ephemeral port and a **256-bit OS CSPRNG
@@ -155,9 +169,12 @@ token** from `getrandom` (`generate_csprng_token`). Incoming handoffs enforce:
   allocation DoS from local processes
 - Concurrency cap (`MAX_CONCURRENT_HANDOFFS = 4`) and 1-second read/write
   timeouts
-- Rejection of UNC/device paths and unsupported file extensions before opening
+- Target validation (`valid_handoff_target`): accepts existing folders (opened
+  as workspaces) and text-extension files, and rejects UNC/device paths and
+  unsupported files before opening; the single running window receives them over
+  an internal channel shared by the window registry
 
-### Machine-local `TrustedToolsConfig` isolation (`marksi-core::security`)
+### 6. Machine-local `TrustedToolsConfig` isolation (`marksi-core::security`)
 
 Pandoc and custom export executables live strictly in the OS user config
 directory (`trusted-tools.json`) via `TrustedToolsConfig`—never loaded from
@@ -168,94 +185,92 @@ newline injection, UNC/device paths, and shell interpreters (`cmd`, `cmd.exe`,
 directly via `std::process::Command` with an argument vector and strict
 timeouts (60 s custom export, 180 s Pandoc, 10 s version probe).
 
-## Editing, views, and native CJK input
+## Shell, views, and native CJK input
+
+### Original window shell (`marksi-app::shell`, `marksi-app::sidebar`)
+
+MarkSI uses a single-document-per-window shell matching the original design:
+
+- **Title bar (`38px`)**: custom drag region when `nativeTitleBar` is off,
+  hamburger menu toggle, MarkSI brand mark and wordmark, centered document
+  title with dirty dot, resolved light/dark theme toggle, and custom
+  minimize/maximize/close buttons (replaced by GPUI native OS window
+  decorations when `nativeTitleBar` is enabled).
+- **Overlay menu (`MenuOverlay`)**: triggered by the hamburger button; replaces
+  the hamburger with the single-row `File | Edit | Format | View | Help` bar
+  and per-category dropdowns, plus About MarkSI (with collapsed
+  `THIRD_PARTY_NOTICES.md` viewer).
+- **Sidebar (`270px` default, resizable `180–520px`)**: three segmented tabs—
+  **Files** (pinned items, empty-workspace quick actions, recent files, lazy
+  file tree or flat list, and Rename / Duplicate / Move / Delete actions using
+  OS Recycle Bin / FreeDesktop Trash where supported), **Outline** (live
+  heading tree synced with the document), and **Search** (Unicode-safe
+  case-insensitive full-text search via `regex::RegexBuilder` so byte offsets
+  always land on valid UTF-8 boundaries even for length-changing characters
+  like `İ`, `ẞ`, and `K`).
+- **Status bar (`30px`)**: quiet information strip showing Markdown/encoding/EOL
+  facts, large-file / read-only badges, view toggle, and word/character counts.
+- **Dialogs (`marksi-app::dialogs`)**: Settings (including ShortcutEditor,
+  custom theme selector, and Advanced JSON settings), Export, Reopen with
+  encoding, Pandoc export/import, Local history, Quick Open (`Ctrl+P`), Draft
+  recovery, Update dialog & non-modal notice, About, Image Lightbox, and
+  transient Toast notifications.
 
 ### 3-mode unified views (`marksi-app::editor`)
 
 `ViewMode::Source`, `ViewMode::LivePreview` (default), and `ViewMode::Reading`
-all read from the active tab's `DocumentBuffer` and track `scroll_anchor_line`,
-preserving your reading/editing location across every view switch. Focus mode
-(`F8`), Typewriter mode (`F9`), Read-only mode (`Ctrl+Alt+R`), and multi-tab
-Split View (`Ctrl+\`) apply directly without duplicating or mutating the
-underlying Markdown text.
+all read from the active document's `DocumentBuffer` inside the centered
+writing column (default `860px`, range `680–1100px`) and track
+`scroll_anchor_line`, preserving the writer's position across mode switches.
+Focus mode (`Ctrl+Alt+F`), Typewriter mode (`Ctrl+Alt+T`), and Read-only mode
+(`Ctrl+Alt+R`) reconfigure the editor without altering the document.
 
-### WYSIWYG visual editable GFM tables (`table_model.rs`, `table_editor.rs`)
+- **Source mode**: canonical Markdown with theme-derived syntax coloring and
+  inline find/replace (`Ctrl+F` / `Ctrl+H`).
+- **Live preview**: source-preserving editing that hides formatting punctuation
+  on inactive lines while keeping the active line literal, rendering headings,
+  block quotes, GitHub alerts, horizontal rules, fenced code cards (with
+  language badge + copy button), top-level GFM tables (`TableModel` with CJK
+  width alignment), YAML front matter cards, inline/display LaTeX math,
+  Mermaid diagram cards (with copy-source button), footnote badges/cards, local
+  images, list bullets/numbering, and interactive task checkboxes.
+- **Reading view**: read-only rendered GPUI surface with full typography, code
+  copy headers, collapsible Mermaid source disclosures, image lightbox &
+  context menu, and a confirmation card above the 500,000-character large-file
+  threshold.
+- **Per-revision caches**: `StudioApp::cached_source` and
+  `editor::view_cache::cached_view_parse` keep the text snapshot, line ranges,
+  parsed tables, footnote definitions, link references, and outline keyed by
+  `(doc_id, buffer_revision)`; `DocTab` separately memoizes stats and outline.
+  View rendering no longer clones `DocTab` (and its undo/redo history) on each
+  frame, and status-bar counts are computed directly from the Rope. Find hits
+  highlight whole Live Preview blocks through `LiveHighlight`, and view switches
+  apply `scroll_anchor_line` as a real scroll offset.
 
-`parse_tables` locates top-level GFM pipe tables outside fenced code blocks and
-records exact byte ranges in `DocumentBuffer`. `TableModel` supports inline
-cell editing, `+Row` / `−Row`, `+Col` / `−Col`, and `Left` / `Center` / `Right`
-/ `None` alignment cycling. Every mutation serializes cleanly back through
-`TableModel::to_markdown`, computing column widths with `unicode-width` so CJK
-double-width characters stay cleanly aligned in raw Markdown, and commits as a
-single undoable `DocumentBuffer::replace_byte_range` transaction.
+### Native CJK IME and smart typing (`editor/input.rs`, `smart_typing.rs`)
 
-### Slash commands, completions, bubble toolbar, and smart typing
-
-- **Completion triggers (`detect_completion_trigger`)**: detects `/` Slash
-  Commands (17 bilingual block insertions such as headings, 3×3 table, task
-  list, code/math/Mermaid/sequence blocks, callouts, divider, `[TOC]`), `[[`
-  WikiLink note completion, `#` tag completion, and `:` emoji shortcodes (30
-  curated aliases). All triggers stay inactive inside YAML front matter, fenced
-  code blocks, and inline code spans.
-- **Floating Selection Bubble Toolbar (`overlays.rs`)**: appears on non-empty
-  selections (when not read-only) for 1-click Bold, Italic, Strikethrough,
-  Inline Code, Highlight, Inline Math, Link, and `[[WikiLink]]` formatting.
-- **Native CJK IME (`editor/input.rs`)**: `StudioApp` implements GPUI's
-  `EntityInputHandler` (`text_for_range`, `selected_text_range`,
-  `marked_text_range`, `unmark_text`, `replace_text_in_range`,
-  `replace_and_mark_text_in_range`, `bounds_for_range`,
-  `character_index_for_point`) for Windows TSF and Linux XIM/Wayland. Marked
-  preedit spans translate safely via Rope UTF-16 offsets without splitting
-  multi-byte UTF-8 characters.
-- **CJK-aware smart punctuation (`smart_typing.rs`)**: `smart_quote_for_context`
-  tracks open/close quote parity within the active paragraph so typing `"` right
-  after Chinese characters reliably opens `“` and closes `”`. Auto-pairing and
-  smart dashes (`--` → `–`, `---` → `—`) respect literal contexts and suppress
-  automatically during IME composition.
-- **Smart paste (`paste.rs`)**: pasting an `http(s)://` URL onto selected text
-  wraps `[selection](url)`; pasting TSV spreadsheet data generates a formatted
-  GFM pipe table; pasting HTML strips `<script>`/`<style>` blocks and converts
-  common rich-text structure into clean Markdown.
-
-## 5-mode workspace sidebar, knowledge graph, and gallery
-
-The resizable sidebar (default `270px`, range `180–520px`) hosts five modes:
-
-1. **Files (`files_panel.rs`, `workspace.rs`, `recycle_bin.rs`)**: tree or flat
-   file list, New Note, New Folder, inline Rename, Duplicate, and safe deletion
-   via OS Recycle Bin / Trash (`SHFileOperationW` with `FOF_ALLOWUNDO` on
-   Windows; FreeDesktop `Trash/files` + `.trashinfo` on Linux). All workspace
-   mutations enforce canonical workspace-root containment.
-2. **Outline (`outline_panel.rs`, `markdown.rs`)**: live ATX/Setext heading
-   outline highlighting the active heading synced to `scroll_anchor_line`, with
-   per-section word counts and 1-click line jumps.
-3. **Search (`search_panel.rs`, `workspace_search.rs`)**: Unicode-safe
-   case-insensitive search using `regex::RegexBuilder` with Unicode case-folding
-   so matched offsets always land on valid UTF-8 character boundaries (never
-   panicking on length-changing characters like `İ`, `ẞ`, `K`), capped at 2 MB
-   per file and bounded result counts (default 200, max 500).
-4. **Knowledge (`knowledge_panel.rs`, `knowledge.rs`)**: Obsidian-style
-   workspace `KnowledgeIndex` parsing `[[WikiLinks]]` (with `#heading` and
-   `|alias`, resolving by stem, relative path, H1/front-matter title, or
-   aliases), computing **Linked Mentions** and **Unlinked Mentions** (with
-   1-click conversion into `[[Note]]`), and building a hierarchical
-   `#tag/subtag` tree (excluding CSS hex color tokens like `#2f6f62`).
-5. **Gallery (`gallery_panel.rs`, `gallery.rs`, `lightbox.rs`)**: scans
-   workspace images (`png`, `jpg`, `jpeg`, `gif`, `webp`, `bmp`, `svg`, `avif`,
-   `ico`), reads pixel dimensions from headers, cross-references every Markdown
-   note for usage counts and orphan detection, filters by `All` / `In Note` /
-   `Orphans`, opens an in-app zoomable Lightbox (50%–250% with copy-Markdown
-   and reveal-in-folder), supports batch multi-image import
-   (`import_image_batch`), performs atomic link-rewriting asset renames
-   (`rename_gallery_asset`), and moves unreferenced orphan images to the OS
-   Recycle Bin in one batch (`trash_orphan_images`).
+- **Native CJK IME**: `StudioApp` implements GPUI's `EntityInputHandler`
+  (`text_for_range`, `selected_text_range`, `marked_text_range`, `unmark_text`,
+  `replace_text_in_range`, `replace_and_mark_text_in_range`,
+  `bounds_for_range`, `character_index_for_point`) for Windows TSF and Linux
+  XIM/Wayland. Marked preedit spans map safely through Rope UTF-16 offsets
+  without splitting multi-byte UTF-8 characters; global shortcuts and smart
+  typing suppress automatically during composition.
+- **CJK-aware smart punctuation & auto-pair**: `smart_quote_for_context` tracks
+  open/close quote parity within the active paragraph so typing `"` right after
+  Chinese characters opens `“` and closes `”`. Auto-pairing, smart dashes, and
+  emoji completion (`:alias`) respect literal contexts (code, links, front
+  matter).
+- **Smart paste (`paste.rs`)**: handles image clipboard saves, URL-on-selection
+  link wrapping, TSV-to-GFM table conversion, and sanitized HTML-to-Markdown
+  conversion.
 
 ## Pure-Rust rendering and export pipeline (`marksi-render`)
 
 - **Markdown parser (`comrak 1.4`)**: CommonMark + GFM (tables, task lists,
   strikethrough, footnotes, autolinks, shortcodes, attributes) plus optional
   rendering-only lax heading/nested-list normalization (`strict_markdown.rs`).
-- **LaTeX math (`math.rs`)**: `latex-rust 3.1` with the embedded STIX Two Math
+- **LaTeX math (`math.rs`)**: `latex-rust 4.0.2` with the embedded STIX Two Math
   OpenType font renders theme-colored standalone SVG and `resvg` RGBA bitmaps
   with bounded caching (256 entries, 4096 px raster cap) and graceful error
   reporting on invalid TeX.
@@ -270,11 +285,20 @@ The resizable sidebar (default `270px`, range `180–520px`) hosts five modes:
   strict `Content-Security-Policy`, `@page` print rules, front-matter metadata
   tags, optional localized document-info panel, and four presets (`Document`,
   `Print`, `Minimal`, `Custom`).
-- **Native paginated PDF 1.7 (`export_pdf.rs`)**: `pdf-writer 0.16` generates
-  multi-page PDF 1.7 binaries with configurable `A4`/`Letter`/`Legal` sizes,
-  portrait/landscape orientation, narrow/normal/wide margins, running
-  `{title}` / `{page}` / `{pages}` headers and footers, styled headings, code
-  blocks, blockquotes, rules, and PDF outline bookmarks.
+- **Native paginated PDF 1.7 (`export_pdf.rs`, `pdf_font*.rs`)**: `pdf-writer
+  0.16` generates multi-page PDF 1.7 binaries with configurable
+  `A4`/`Letter`/`Legal` sizes, portrait/landscape orientation,
+  narrow/normal/wide margins, running `{title}` / `{page}` / `{pages}` headers
+  and footers, styled headings, code blocks, blockquotes, rules, and PDF outline
+  bookmarks. When a document contains non-ASCII text, `pdf_font.rs` discovers a
+  usable TrueType (`glyf`) system font (`MARKSI_PDF_CJK_FONT` overrides the
+  search), `pdf_font_subset.rs` builds a GID-preserving `glyf`/`loca` subset
+  with composite-glyph closure and fixed checksums, and `pdf_font_write.rs`
+  emits a Type0/CIDFontType2 font with `/Identity-H`, `/CIDToGIDMap`,
+  `/ToUnicode`, `/W` widths, and a Flate-compressed `/FontFile2`. CFF and
+  variable-only fonts are skipped; ASCII-only documents and fallback runs keep
+  the standard Type1 fonts and `pdf_ascii_safe` transliteration, and headings use
+  `FillStroke` synthetic bold.
 - **High-DPI PNG export (`export_png.rs`)**: renders themed Markdown to SVG and
   rasterizes via `resvg 0.49` + `image` PNG encoder with safe bounds
   (`MAX_PNG_HEIGHT = 32,768`, `MAX_PNG_PIXELS = 67,108,864`).
@@ -286,17 +310,27 @@ The resizable sidebar (default `270px`, range `180–520px`) hosts five modes:
 
 ## Persistence, themes, localization, and release governance
 
-- **Local persistence (`settings.rs`, `history.rs`)**: `AppSettings` persists
-  atomically as JSON in user app data (clamped ranges for font size `14–22px`,
-  writing column `680–1100px`, sidebar width `180–520px`, zoom `0.8–1.6`).
-  Local history stores SHA-256 path-keyed snapshots (40 snapshots, 4 MB cap),
-  relocates snapshots on rename, and supports `prune_orphan_history`. Recovery
-  drafts are isolated per window ID.
-- **Themes & i18n (`theme.rs`, `i18n.rs`)**: five built-in theme modes
-  (`System`, `Warm Paper Light`, `Blue-Graphite Dark`, `Sepia Paper`,
-  `High Contrast`) plus typed JSON custom themes; Simplified Chinese
-  (`zh-Hans`), Traditional Chinese (`zh-Hant`), and English (`en`) with
-  system-locale first-run detection.
+- **Local persistence (`settings.rs`, `history.rs`)**: `AppSettings` stays
+  backward-compatible with the original 33-key JSON settings format (plus
+  persisted shell state: theme, sidebar state/width, recents, pins, window
+  bounds, and path-only session `{ document_path, workspace_path, view_mode }`)
+  and persists atomically in user app data (clamped ranges for font size
+  `14–22px`, writing column `680–1100px`, sidebar width `180–520px`, zoom
+  `0.8–1.6`, autosave delay `800 / 1500 / 3000 / 5000ms`, exact 23 shortcut
+  bindings). Multi-window saves use `AppSettings::save_merged_to` to three-way
+  merge top-level keys against a per-window baseline, so changing settings in one
+  window does not overwrite unrelated changes from another. Local history stores
+  SHA-256 path-keyed snapshots (40 snapshots,
+  4 MB cap), relocates snapshots on rename/move, and supports
+  `prune_orphan_history`. Recovery drafts are isolated per window ID.
+- **Themes & i18n (`theme.rs`, `i18n*.rs`)**: five built-in theme modes
+  (`System`, `Light`, `Dark`, `Sepia`, `Contrast`) using the exact original
+  MarkSI palette tokens (`#fbfbfa` / `#2f6f62` light, `#1d2024` / `#78c6b5`
+  dark, `#f4ecd8` / `#8a5a2b` sepia, `#000000` / `#66e0ff` contrast) plus typed
+  JSON custom themes; full 1:1 Simplified Chinese (`zh-Hans`), Traditional
+  Chinese (`zh-Hant`), and English (`en`) dictionary (all 535 UI keys + 17
+  search phrases) with `zh-Hant → zh-Hans → en` fallback and system-locale
+  first-run detection.
 - **Opt-in update checks (`update.rs`)**: manual or opt-in checks against the
   fixed GitHub Releases API (`10 s` timeout, `0` redirects, strict repo URL
   prefix validation, monotonic `versionCode` comparison). No telemetry or
@@ -313,8 +347,8 @@ The resizable sidebar (default `270px`, range `180–520px`) hosts five modes:
 
 - Live filesystem watcher integration (`notify`) with debounce for instant
   external-change refresh alongside mtime polling.
-- Embedded TrueType/CJK font subsetting in native PDF 1.7 export (`pdf-writer`)
-  for full Unicode/CJK native PDF typography without Pandoc or print-to-PDF.
+- Viewport culling/virtualization for multi-megabyte Live Preview/Reading views,
+  and CFF/OpenType-CFF plus variable-font embedding in native PDF 1.7.
 - Windows 11 Snap Layouts native frame integration and signed release pipelines.
 - Opt-in third-party image uploaders pending a dedicated credential & network
   security review.

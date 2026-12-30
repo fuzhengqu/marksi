@@ -1,217 +1,364 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use marksi_core::document::{
-    read_document_with_encoding, write_document, write_export_bytes, LineEnding,
-};
-use marksi_core::gallery::{
-    build_image_markdown, import_image_batch, rename_gallery_asset, trash_orphan_images,
-    GalleryItem,
-};
-use marksi_core::history::list_snapshots;
-use marksi_core::knowledge::BacklinkMention;
-use marksi_core::security::validate_local_asset_path;
-use marksi_core::settings::{ExportOptions, ResolvedTheme, ThemeMode};
-use marksi_core::workspace::{
-    create_workspace_file, create_workspace_folder, duplicate_workspace_file,
-    rename_workspace_file, search_workspace, trash_workspace_file,
-};
+use gpui::{ClipboardItem, Context};
+use marksi_core::document::{read_document, read_document_with_encoding, write_export_bytes};
+use marksi_core::gallery::{build_image_markdown, import_image_batch};
+use marksi_core::markdown::slugify_heading;
+use marksi_core::paste::{html_to_markdown, transform_smart_paste};
+use marksi_core::settings::{ExportOptions, ResolvedTheme};
+use marksi_core::smart_typing::{apply_format_command, apply_typed_char, FormatCommand};
+use marksi_core::workspace::is_text_file;
 use marksi_render::export_html::{build_standalone_html, HtmlExportRequest};
 use marksi_render::export_pdf::export_markdown_pdf;
 use marksi_render::export_png::{export_markdown_png, PngExportOptions};
 use marksi_render::math::render_math_rgba;
 use marksi_render::mermaid::render_mermaid_rgba;
+use marksi_render::pandoc::{pandoc_import, run_trusted_custom_export};
 
 use crate::app_state::StudioApp;
-use crate::tab_state::{ActiveModal, GalleryFilter, InlinePrompt, LightboxState};
+use crate::tab_state::{CopyFormat, ToastTone};
 use crate::theme::rgba_to_render_image;
+
+pub fn encoding_display_name(encoding: &str) -> String {
+    match encoding.trim().to_ascii_lowercase().as_str() {
+        "utf-8" | "utf8" => "UTF-8".to_string(),
+        "utf-16le" => "UTF-16 LE".to_string(),
+        "utf-16be" => "UTF-16 BE".to_string(),
+        "gb18030" => "GB18030".to_string(),
+        "gbk" | "gb2312" => "GBK / GB2312".to_string(),
+        "big5" => "Big5".to_string(),
+        "shift_jis" | "shift-jis" => "Shift_JIS".to_string(),
+        "euc-jp" => "EUC-JP".to_string(),
+        "euc-kr" => "EUC-KR".to_string(),
+        "windows-1252" => "Windows-1252".to_string(),
+        "iso-8859-1" => "ISO-8859-1".to_string(),
+        _ => encoding.to_string(),
+    }
+}
+
+pub fn path_key(path: &str) -> String {
+    path.trim_start_matches(r"\\?\")
+        .replace('/', "\\")
+        .to_ascii_lowercase()
+}
+
+pub fn same_file_path(left: &Path, right: &Path) -> bool {
+    path_key(&left.to_string_lossy()) == path_key(&right.to_string_lossy())
+}
+
+pub fn normalize_relative_folder(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return None;
+    }
+    let normalized = trimmed.replace('\\', "/");
+    let mut cleaned = Vec::new();
+    for segment in normalized.split('/') {
+        let value = segment.trim();
+        if value.is_empty() || value == "." {
+            continue;
+        }
+        if value == ".." || value.contains(':') {
+            return None;
+        }
+        cleaned.push(value);
+    }
+    Some(cleaned.join("/"))
+}
 
 impl StudioApp {
     pub fn reopen_active_with_encoding(&mut self, encoding: &str) -> Result<(), String> {
-        let Some(path) = self.active_tab().path.clone() else {
-            self.active_tab_mut().encoding = encoding.to_string();
+        let Some(path) = self.doc().path.clone() else {
+            self.doc_mut().encoding = encoding.to_string();
             return Ok(());
         };
-        let payload = read_document_with_encoding(&path, encoding)?;
-        let tab = self.active_tab_mut();
-        tab.buffer.set_text(&payload.content);
-        tab.encoding = payload.encoding;
-        tab.line_ending = payload.line_ending;
-        tab.has_bom = payload.has_bom;
-        tab.mark_saved();
+        let payload = if encoding.eq_ignore_ascii_case("auto") {
+            read_document(&path)?
+        } else {
+            read_document_with_encoding(&path, encoding)?
+        };
+        let doc = self.doc_mut();
+        doc.buffer.set_text(&payload.content);
+        doc.encoding = payload.encoding;
+        doc.line_ending = payload.line_ending;
+        doc.has_bom = payload.has_bom;
+        doc.had_errors = payload.had_errors;
+        doc.modified_ms = payload.modified_ms;
+        doc.mark_saved();
         Ok(())
     }
 
-    pub fn toggle_line_ending(&mut self) {
-        let tab = self.active_tab_mut();
-        tab.line_ending = match tab.line_ending {
-            LineEnding::Lf => LineEnding::Crlf,
-            LineEnding::Crlf => LineEnding::Lf,
+    /// Mirrors `resolveSaveName` / `defaultSaveName` in `main:src/lib/saveName.ts`.
+    pub fn suggest_save_filename(&self) -> String {
+        let doc = self.doc();
+        if doc.path.is_some() {
+            return doc.title.clone();
+        }
+        let text = doc.text();
+        let outline = doc.outline(self.settings.strict_mode);
+        let Some(heading) = outline.into_iter().find(|o| o.level == 1).map(|o| o.text) else {
+            return doc.title.clone();
         };
-    }
-
-    pub fn open_wikilink(&mut self, target: &str, heading: Option<&str>) -> Result<(), String> {
-        if let Some(note) = self.knowledge.resolve_wikilink(target).cloned() {
-            self.open_file_path(Path::new(&note.path))?;
-            if let Some(h) = heading {
-                let target_h = h.trim().to_lowercase();
-                if let Some(item) = self
-                    .active_tab()
-                    .outline(self.settings.strict_mode)
-                    .into_iter()
-                    .find(|o| o.text.to_lowercase() == target_h)
-                {
-                    self.active_tab_mut().jump_to_line(item.line);
+        let cleaned: String = heading
+            .chars()
+            .map(|c| {
+                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+                    ' '
+                } else {
+                    c
                 }
-            }
-            return Ok(());
+            })
+            .collect();
+        let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        let bounded: String = collapsed
+            .trim_matches(['.', ' '])
+            .chars()
+            .take(120)
+            .collect();
+        let bounded = bounded.trim();
+        if bounded.is_empty() || text.trim().is_empty() {
+            return doc.title.clone();
         }
-        if let Some(root) = self.workspace_root.clone() {
-            let file_name = if target.ends_with(".md") {
-                target.to_string()
-            } else {
-                format!("{target}.md")
-            };
-            let initial = format!("# {}\n\n", target.trim_end_matches(".md"));
-            let created = create_workspace_file(&root, "", &file_name, &initial)?;
-            self.refresh_workspace_indexes();
-            self.open_file_path(Path::new(&created.path))?;
-            return Ok(());
-        }
-        Err(format!("Note '{target}' not found."))
-    }
-
-    pub fn backlinks_for_active(&self) -> (Vec<BacklinkMention>, Vec<BacklinkMention>) {
-        let Some(path) = self.active_tab().path.as_ref() else {
-            return (Vec::new(), Vec::new());
+        let stem = bounded
+            .rsplit_once('.')
+            .map(|(s, _)| s)
+            .unwrap_or(bounded)
+            .to_ascii_uppercase();
+        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.as_bytes()[3].is_ascii_digit());
+        let safe = if reserved {
+            format!("_{bounded}")
+        } else {
+            bounded.to_string()
         };
-        let p = path.to_string_lossy();
-        let mut linked = Vec::new();
-        let mut unlinked = Vec::new();
-        for m in self.knowledge.backlinks_for(&p) {
-            if m.linked {
-                linked.push(m);
-            } else {
-                unlinked.push(m);
-            }
+        if is_text_file(Path::new(&safe)) {
+            safe
+        } else {
+            format!("{safe}.md")
         }
-        (linked, unlinked)
     }
 
-    pub fn link_unlinked_mention(&mut self, mention: &BacklinkMention) -> Result<(), String> {
-        let target_stem = self
-            .active_tab()
-            .path
-            .as_ref()
-            .and_then(|p| p.file_stem())
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.active_tab().title.trim_end_matches(".md").to_string());
-        let src_path = PathBuf::from(&mention.source_path);
-        let original = fs::read_to_string(&src_path).map_err(|e| e.to_string())?;
-        let mut lines: Vec<String> = original.lines().map(String::from).collect();
-        if let Some(line) = lines.get_mut(mention.line.saturating_sub(1)) {
-            if !line.contains(&format!("[[{target_stem}")) {
-                *line = line.replacen(&target_stem, &format!("[[{target_stem}]]"), 1);
+    pub fn copy_document(&mut self, format: CopyFormat, cx: &mut Context<Self>) {
+        let doc = self.doc();
+        let source = doc.text();
+        let title = doc.title.trim_end_matches(".md");
+        let (payload, toast_key) = match format {
+            CopyFormat::Markdown => {
+                #[cfg(target_os = "windows")]
+                let out = source.replace("\r\n", "\n").replace('\n', "\r\n");
+                #[cfg(not(target_os = "windows"))]
+                let out = source.replace("\r\n", "\n");
+                (out, "Copied as Markdown.")
             }
+            CopyFormat::Html => {
+                let html = build_standalone_html(&HtmlExportRequest {
+                    title,
+                    content: &source,
+                    language: self.language(),
+                    strict_mode: self.settings.strict_mode,
+                    raw_html: self.settings.render_raw_html,
+                    export_options: &self.settings.export_options,
+                });
+                (html, "Copied as HTML.")
+            }
+            CopyFormat::Text => (strip_markdown_to_plain(&source), "Copied as plain text."),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(payload));
+        let msg = self.t(toast_key);
+        self.show_toast(msg, ToastTone::Success, cx);
+    }
+
+    pub fn export_html_to(&self, options: &ExportOptions, dest: &Path) -> Result<(), String> {
+        let doc = self.doc();
+        let content = doc.text();
+        if content.trim().is_empty() {
+            return Err(self.t("There is nothing to export yet."));
         }
-        let updated = lines.join("\n") + if original.ends_with('\n') { "\n" } else { "" };
-        write_document(&src_path, &updated, "UTF-8", LineEnding::Lf, false)?;
-        self.refresh_workspace_indexes();
+        let title = doc.title.trim_end_matches(".md");
+        let html = build_standalone_html(&HtmlExportRequest {
+            title,
+            content: &content,
+            language: self.language(),
+            strict_mode: self.settings.strict_mode,
+            raw_html: self.settings.render_raw_html,
+            export_options: options,
+        });
+        write_export_bytes(dest, html.as_bytes()).map(|_| ())
+    }
+
+    pub fn export_custom_to(&self, options: &ExportOptions, dest: &Path) -> Result<(), String> {
+        self.export_html_to(options, dest)?;
+        let title = self.doc().title.trim_end_matches(".md");
+        let tools = self.settings.to_trusted_tools_config();
+        let code = run_trusted_custom_export(&tools, dest, self.doc().path.as_deref(), title)?;
+        if code != 0 {
+            return Err(format!("Custom export exited with code {code}."));
+        }
+        Ok(())
+    }
+
+    pub fn export_pdf_to(&self, options: &ExportOptions, dest: &Path) -> Result<(), String> {
+        let doc = self.doc();
+        let content = doc.text();
+        if content.trim().is_empty() {
+            return Err(self.t("There is nothing to export yet."));
+        }
+        let title = doc.title.trim_end_matches(".md");
+        let bytes = export_markdown_pdf(title, &content, options)?;
+        write_export_bytes(dest, &bytes).map(|_| ())
+    }
+
+    pub fn export_png_to(&self, dest: &Path) -> Result<(u32, u32), String> {
+        let doc = self.doc();
+        let content = doc.text();
+        if content.trim().is_empty() {
+            return Err(self.t("There is nothing to export yet."));
+        }
+        let title = doc.title.trim_end_matches(".md");
+        let png = export_markdown_png(title, &content, &PngExportOptions::default())?;
+        write_export_bytes(dest, &png.bytes)?;
+        Ok((png.width, png.height))
+    }
+
+    pub fn pandoc_import_file(&mut self, source: &Path) -> Result<String, String> {
+        let tools = self.settings.to_trusted_tools_config();
+        let imported = pandoc_import(&tools, source)?;
+        let stem = source
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Imported".to_string());
+        let name = format!("{stem}.md");
+        self.set_imported_document(name.clone(), imported.content);
+        Ok(name)
+    }
+
+    pub fn open_local_link(&mut self, href: &str, fragment: Option<&str>) -> Result<(), String> {
+        let trimmed = href.trim();
+        if trimmed.is_empty() {
+            if let Some(frag) = fragment {
+                self.jump_to_heading_fragment(frag);
+            }
+            return Ok(());
+        }
+        let p = Path::new(trimmed);
+        if p.is_absolute() {
+            return Err(
+                self.t("Only relative links to local Markdown or text files can be opened.")
+            );
+        }
+        let Some(base_dir) = self
+            .doc()
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .or(self.workspace_root.as_deref())
+        else {
+            return Err(self.t("Save the document first to follow relative links."));
+        };
+        let resolved = base_dir.join(p);
+        if !is_text_file(&resolved) {
+            return Err(self.t("Only supported Markdown and text files can be opened here."));
+        }
+        self.open_file_path(&resolved)?;
+        if let Some(frag) = fragment {
+            self.jump_to_heading_fragment(frag);
+        }
+        Ok(())
+    }
+
+    pub fn jump_to_heading_fragment(&mut self, fragment: &str) {
+        let want = slugify_heading(fragment.trim_start_matches('#'));
+        if want.is_empty() {
+            return;
+        }
+        let outline = self.doc().outline(self.settings.strict_mode);
+        if let Some(item) = outline
+            .into_iter()
+            .find(|o| slugify_heading(&o.text) == want || o.text.eq_ignore_ascii_case(fragment))
+        {
+            crate::editor::scroll::jump_to_line_and_scroll(self, item.line);
+        }
+    }
+
+    pub fn open_external_link(&mut self, url: &str) -> Result<(), String> {
+        let lower = url.trim().to_ascii_lowercase();
+        if !(lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("mailto:"))
+        {
+            return Err(self.t("Unsafe link scheme blocked."));
+        }
+        open::that_detached(url).map_err(|e| format!("Could not open link: {e}"))
+    }
+
+    pub fn open_image_lightbox(&mut self, path: PathBuf, alt: String) {
+        self.dialogs.open_lightbox(path, alt);
+    }
+
+    pub fn insert_image_path(&mut self, path: &Path) -> Result<(), String> {
+        if self.settings.read_only_mode {
+            return Err(self.t("Read-only mode is enabled."));
+        }
+        let snippet = if let Some(doc_path) = self.doc().path.clone() {
+            let assets = import_image_batch(
+                &doc_path,
+                &[path.to_path_buf()],
+                &self.settings.image_asset_folder,
+            )?;
+            assets
+                .into_iter()
+                .map(|a| build_image_markdown(&a.name, &a.relative_path))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            let alt = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "image".to_string());
+            build_image_markdown(&alt, &path.to_string_lossy().replace('\\', "/"))
+        };
+        if !snippet.is_empty() {
+            let doc = self.doc_mut();
+            let text = doc.text();
+            let head = doc.buffer.main_selection().head.min(text.len());
+            let prefix = if head > 0 && !text[..head].ends_with("\n\n") {
+                if text[..head].ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                }
+            } else {
+                ""
+            };
+            let suffix = if head < text.len() && !text[head..].starts_with('\n') {
+                "\n\n"
+            } else {
+                "\n"
+            };
+            doc.buffer
+                .insert_at_all_cursors(&format!("{prefix}{snippet}{suffix}"));
+            doc.sync_anchor_to_cursor();
+            self.refresh_workspace_indexes();
+        }
         Ok(())
     }
 
     pub fn import_dropped_images(&mut self, paths: &[PathBuf]) -> Result<usize, String> {
-        let Some(doc_path) = self.active_tab().path.clone() else {
-            return Err("Save the document before dropping images into it.".to_string());
-        };
-        let assets = import_image_batch(&doc_path, paths, &self.settings.image_asset_folder)?;
-        let snippet: String = assets
-            .iter()
-            .map(|a| build_image_markdown(&a.name, &a.relative_path))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !snippet.is_empty() {
-            self.active_tab_mut().buffer.insert_at_all_cursors(&snippet);
-            self.refresh_workspace_indexes();
+        let mut count = 0usize;
+        for path in paths {
+            self.insert_image_path(path)?;
+            count += 1;
         }
-        Ok(assets.len())
-    }
-
-    pub fn filtered_gallery_items(&self) -> Vec<GalleryItem> {
-        let active_path = self
-            .active_tab()
-            .path
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_lowercase());
-        self.gallery_items
-            .iter()
-            .filter(|item| match self.gallery_filter {
-                GalleryFilter::All => true,
-                GalleryFilter::Orphan => item.is_orphan(),
-                GalleryFilter::CurrentNote => active_path.as_deref().is_some_and(|ap| {
-                    item.references
-                        .iter()
-                        .any(|r| r.note_path.to_lowercase() == ap)
-                }),
-            })
-            .cloned()
-            .collect()
-    }
-
-    pub fn rename_gallery_image(&mut self, target: &Path, new_name: &str) -> Result<usize, String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a workspace folder first.".to_string())?;
-        let (_, updated) = rename_gallery_asset(&root, target, new_name)?;
-        self.refresh_workspace_indexes();
-        Ok(updated)
-    }
-
-    pub fn cleanup_orphan_gallery(&mut self) -> Result<usize, String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a workspace folder first.".to_string())?;
-        let orphans: Vec<PathBuf> = self
-            .gallery_items
-            .iter()
-            .filter(|i| i.is_orphan())
-            .map(|i| PathBuf::from(&i.path))
-            .collect();
-        let count = trash_orphan_images(&root, &orphans)?;
-        self.refresh_workspace_indexes();
         Ok(count)
-    }
-
-    pub fn run_workspace_search(&mut self) {
-        let Some(root) = self.workspace_root.as_deref() else {
-            self.workspace_search_hits.clear();
-            return;
-        };
-        self.workspace_search_hits = search_workspace(
-            root,
-            &self.workspace_search_query,
-            self.workspace_search_case,
-            None,
-        )
-        .unwrap_or_default();
-    }
-
-    pub fn resolve_safe_local_image(&self, raw: &str) -> Option<PathBuf> {
-        let doc_dir = self.active_tab().path.as_deref().and_then(Path::parent);
-        let img_root = if self.settings.image_root_url.trim().is_empty() {
-            None
-        } else {
-            Some(PathBuf::from(self.settings.image_root_url.trim()))
-        };
-        validate_local_asset_path(
-            raw,
-            doc_dir,
-            self.workspace_root.as_deref(),
-            img_root.as_deref(),
-        )
-        .ok()
     }
 
     pub fn cached_math_image(
@@ -253,166 +400,81 @@ impl StudioApp {
         Ok(img)
     }
 
-    pub fn export_active(&self, format: &str, dest: &Path) -> Result<String, String> {
-        let tab = self.active_tab();
-        let content = tab.text();
-        let title = tab.title.trim_end_matches(".md");
-        match format {
-            "html" => {
-                let html = build_standalone_html(&HtmlExportRequest {
-                    title,
-                    content: &content,
-                    language: self.language(),
-                    strict_mode: self.settings.strict_mode,
-                    raw_html: self.settings.render_raw_html,
-                    export_options: &self.settings.export_options,
-                });
-                write_export_bytes(dest, html.as_bytes())?;
-                Ok(format!("Exported HTML to {}", dest.display()))
-            }
-            "pdf" => {
-                let bytes = export_markdown_pdf(title, &content, &self.settings.export_options)?;
-                write_export_bytes(dest, &bytes)?;
-                Ok(format!("Exported PDF to {}", dest.display()))
-            }
-            "png" => {
-                let png = export_markdown_png(title, &content, &PngExportOptions::default())?;
-                write_export_bytes(dest, &png.bytes)?;
-                Ok(format!("Exported PNG ({}x{})", png.width, png.height))
-            }
-            other => {
-                let _ = ExportOptions::default();
-                marksi_render::pandoc::pandoc_export(
-                    &self.trusted_tools,
-                    &content,
-                    tab.path.as_deref(),
-                    dest,
-                    other,
-                )?;
-                Ok(format!("Exported {other} via Pandoc to {}", dest.display()))
-            }
+    pub fn format_active(&mut self, cmd: FormatCommand) {
+        if self.settings.read_only_mode {
+            return;
         }
+        apply_format_command(&mut self.doc_mut().buffer, cmd);
+        self.doc_mut().sync_anchor_to_cursor();
     }
 
-    pub fn create_note_in_workspace(&mut self, name: &str) -> Result<(), String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a folder first.".to_string())?;
-        let fname = if name.contains('.') {
-            name.to_string()
+    pub fn type_char(&mut self, ch: char, ime_composing: bool) {
+        if self.settings.read_only_mode {
+            return;
+        }
+        let auto_pair = self.settings.auto_pair;
+        let smart_punc = self.settings.smart_punctuation;
+        apply_typed_char(
+            &mut self.doc_mut().buffer,
+            ch,
+            auto_pair,
+            smart_punc,
+            ime_composing,
+        );
+        self.doc_mut().sync_anchor_to_cursor();
+        self.completion_selected = 0;
+    }
+
+    pub fn smart_paste_text(&mut self, plain: &str, html: Option<&str>) {
+        if self.settings.read_only_mode {
+            return;
+        }
+        let doc = self.doc_mut();
+        let sel = doc.buffer.main_selection();
+        let text = doc.buffer.text();
+        let selected = if !sel.is_empty() && sel.range().end <= text.len() {
+            &text[sel.range()]
         } else {
-            format!("{name}.md")
+            ""
         };
-        let created = create_workspace_file(&root, "", &fname, "")?;
-        self.refresh_workspace_indexes();
-        self.open_file_path(Path::new(&created.path))
-    }
-
-    pub fn create_folder_in_workspace(&mut self, name: &str) -> Result<(), String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a folder first.".to_string())?;
-        create_workspace_folder(&root, "", name)?;
-        self.refresh_workspace_indexes();
-        Ok(())
-    }
-
-    pub fn trash_file_in_workspace(&mut self, path: &Path) -> Result<(), String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a folder first.".to_string())?;
-        trash_workspace_file(&root, path)?;
-        self.refresh_workspace_indexes();
-        Ok(())
-    }
-
-    pub fn rename_file_in_workspace(&mut self, path: &Path, new_name: &str) -> Result<(), String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a folder first.".to_string())?;
-        let res = rename_workspace_file(&root, path, new_name)?;
-        if let Some(tab) = self
-            .tabs
-            .iter_mut()
-            .find(|t| t.path.as_deref() == Some(path))
-        {
-            tab.path = Some(PathBuf::from(&res.path));
-            tab.title = res.name;
-        }
-        self.refresh_workspace_indexes();
-        Ok(())
-    }
-
-    pub fn duplicate_file_in_workspace(&mut self, path: &Path) -> Result<(), String> {
-        let root = self
-            .workspace_root
-            .clone()
-            .ok_or_else(|| "Open a folder first.".to_string())?;
-        duplicate_workspace_file(&root, path)?;
-        self.refresh_workspace_indexes();
-        Ok(())
-    }
-
-    pub fn commit_inline_prompt(&mut self) {
-        let prompt = std::mem::replace(&mut self.inline_prompt, InlinePrompt::None);
-        let result = match prompt {
-            InlinePrompt::NewNote { value } => self.create_note_in_workspace(&value),
-            InlinePrompt::NewFolder { value } => self.create_folder_in_workspace(&value),
-            InlinePrompt::RenameFile { target, value } => {
-                self.rename_file_in_workspace(&target, &value)
+        let planned = if let Some(h) = html {
+            let converted = html_to_markdown(h);
+            if converted.trim().is_empty() {
+                transform_smart_paste(plain, selected)
+            } else {
+                converted
             }
-            InlinePrompt::RenameAsset { target, value } => {
-                self.rename_gallery_image(&target, &value).map(|n| {
-                    self.status_toast = Some(format!("Renamed asset, updated {n} note(s)"));
-                })
-            }
-            InlinePrompt::None => Ok(()),
+        } else {
+            transform_smart_paste(plain, selected)
         };
-        if let Err(err) = result {
-            self.status_toast = Some(err);
+        doc.buffer.insert_at_all_cursors(&planned);
+        doc.sync_anchor_to_cursor();
+    }
+}
+
+fn strip_markdown_to_plain(source: &str) -> String {
+    let mut lines = Vec::new();
+    let mut in_fence = false;
+    for raw in source.lines() {
+        let trimmed = raw.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
         }
+        if in_fence {
+            lines.push(raw.to_string());
+            continue;
+        }
+        let line = trimmed
+            .trim_start_matches('#')
+            .trim_start_matches('>')
+            .trim_start()
+            .replace("**", "")
+            .replace("__", "")
+            .replace("~~", "")
+            .replace("==", "")
+            .replace('`', "");
+        lines.push(line);
     }
-
-    pub fn open_history_modal(&mut self) {
-        self.history_entries = self
-            .active_tab()
-            .path
-            .as_deref()
-            .and_then(|p| list_snapshots(&self.data_dir.join("history"), &p.to_string_lossy()).ok())
-            .unwrap_or_default();
-        self.active_modal = ActiveModal::History { selected_idx: 0 };
-    }
-
-    pub fn open_lightbox_for(&mut self, item: &GalleryItem) {
-        self.active_modal = ActiveModal::Lightbox(LightboxState {
-            path: PathBuf::from(&item.path),
-            relative_path: item.relative_path.clone(),
-            name: item.name.clone(),
-            size: item.size,
-            width: item.width,
-            height: item.height,
-            zoom: 1.0,
-        });
-    }
-
-    pub fn cycle_theme_mode(&mut self) {
-        self.active_custom_theme = None;
-        self.settings.theme = match self.settings.theme {
-            ThemeMode::System => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::Dark,
-            ThemeMode::Dark => ThemeMode::Sepia,
-            ThemeMode::Sepia => ThemeMode::Contrast,
-            ThemeMode::Contrast => ThemeMode::System,
-        };
-        self.save_settings();
-    }
-
-    pub fn save_settings(&self) {
-        let _ = self.settings.save_to(&self.data_dir.join("settings.json"));
-        let _ = self.trusted_tools.save();
-    }
+    lines.join("\n")
 }

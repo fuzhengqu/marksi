@@ -1,462 +1,309 @@
-use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement, Window};
-
-use crate::actions::{
-    CycleTheme, OpenAbout, OpenCommandPalette, OpenExport, OpenFile, OpenFolder, OpenHistory,
-    OpenSettings, SaveFile, ToggleFocusMode, ToggleSidebar, ToggleSplitView, ToggleTypewriterMode,
+use gpui::{
+    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, Window, WindowControlArea,
 };
-use crate::app_state::StudioApp;
-use crate::tab_state::{MenuSection, ViewMode};
-use crate::theme::StudioPalette;
 
+use crate::app_state::StudioApp;
+use crate::theme::{StudioPalette, FONT_BRAND_SERIF, SIDEBAR_WIDTH_COMPACT, TITLEBAR_HEIGHT};
+
+/// Renders the exact 38px MarkSI title bar from `main:src/components/TitleBar.tsx`.
+/// Left: hamburger menu button + MarkSI brand mark & wordmark (hidden when menu bar is open).
+/// Center: centered document filename + dirty dot as native window drag region.
+/// Right: light/dark theme toggle + custom min/max/close controls (when native title bar is off).
 pub fn render_titlebar(
     app: &StudioApp,
     pal: &StudioPalette,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let breadcrumb = breadcrumb_label(app);
-    let view_mode = app.view_mode;
-    let split = app.split_enabled;
+    let doc = app.doc();
+    let doc_name = doc.title.clone();
+    let is_dirty = doc.is_dirty();
+    let menu_open = app.menu_open;
+    let native_title_bar = app.settings.native_title_bar;
+    let dark_appearance = pal.is_dark;
+    let maximized = window.is_maximized();
 
-    let menu_items: &[(MenuSection, &str)] = &[
-        (MenuSection::File, "File"),
-        (MenuSection::Edit, "Edit"),
-        (MenuSection::Paragraph, "Paragraph"),
-        (MenuSection::Format, "Format"),
-        (MenuSection::View, "View"),
-        (MenuSection::Themes, "Themes"),
-        (MenuSection::Help, "Help"),
-    ];
+    let win_w: f32 = window.viewport_size().width.into();
+    let narrow = win_w < 760.0;
+    let compact = win_w <= 980.0;
+    let left_width = if compact {
+        app.sidebar_width.clamp(190.0, SIDEBAR_WIDTH_COMPACT)
+    } else {
+        app.sidebar_width.max(210.0)
+    };
+
+    let hamburger_icon = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(3.5))
+        .child(div().w(px(15.0)).h(px(1.5)).rounded_full().bg(pal.fg_muted))
+        .child(div().w(px(15.0)).h(px(1.5)).rounded_full().bg(pal.fg_muted))
+        .child(div().w(px(15.0)).h(px(1.5)).rounded_full().bg(pal.fg_muted));
+
+    let brand_mark = div()
+        .w(px(21.0))
+        .h(px(21.0))
+        .rounded(px(6.0))
+        .bg(pal.accent)
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(FONT_BRAND_SERIF)
+        .text_size(px(13.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(pal.brand_mark_fg)
+        .child("M");
+
+    let mut left_col = div()
+        .h_full()
+        .pl(px(8.0))
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .min_w_0();
+    if narrow {
+        left_col = left_col.flex_1();
+    } else {
+        left_col = left_col.flex_none().w(px(left_width));
+    }
+
+    let mut menu_btn = div()
+        .id("titlebar-menu-btn")
+        .w(px(30.0))
+        .h(px(30.0))
+        .mr(px(1.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(pal.hover))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.menu_open = !this.menu_open;
+            if !this.menu_open {
+                this.active_menu = None;
+            }
+            cx.notify();
+        }))
+        .child(hamburger_icon);
+    if menu_open {
+        menu_btn = menu_btn.invisible();
+    }
+
+    let mut brand_el = div()
+        .id("titlebar-brand")
+        .flex()
+        .items_center()
+        .gap(px(7.0))
+        .pr(px(8.0))
+        .min_w_0()
+        .child(brand_mark)
+        .when(!narrow, |el| {
+            el.child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().text_color(pal.fg).child("Mark"))
+                    .child(div().text_color(pal.accent).child("SI")),
+            )
+        });
+    if menu_open {
+        brand_el = brand_el.invisible();
+    }
+
+    let left_drag_spacer = div()
+        .flex_1()
+        .h_full()
+        .when(!native_title_bar && !menu_open, |el| {
+            el.window_control_area(WindowControlArea::Drag)
+        });
+
+    left_col = left_col
+        .child(menu_btn)
+        .child(brand_el)
+        .child(left_drag_spacer);
+
+    let center_col = (!narrow).then(|| {
+        div()
+            .id("titlebar-center")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(18.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(7.0))
+            .when(!native_title_bar, |el| {
+                el.window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |event, window, _cx| {
+                        if event.click_count >= 2 {
+                            window.zoom_window();
+                        }
+                    })
+            })
+            .child(
+                div()
+                    .id("titlebar-doc-title")
+                    .max_w(px(560.0))
+                    .truncate()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pal.fg_muted)
+                    .child(doc_name),
+            )
+            .when(is_dirty, |el| {
+                el.child(
+                    div()
+                        .id("titlebar-dirty-dot")
+                        .flex_none()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(pal.accent),
+                )
+            })
+    });
+
+    let theme_btn = div()
+        .id("titlebar-theme-btn")
+        .w(px(30.0))
+        .h(px(30.0))
+        .rounded(px(7.0))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(15.0))
+        .text_color(pal.fg_muted)
+        .hover(|s| s.bg(pal.hover).text_color(pal.fg))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_theme(window);
+            cx.notify();
+        }))
+        .child(if dark_appearance { "☀" } else { "☾" });
+
+    let window_controls = (!native_title_bar).then(|| {
+        let max_icon = if maximized {
+            div()
+                .relative()
+                .w(px(11.0))
+                .h(px(11.0))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.0))
+                        .right(px(0.0))
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .rounded(px(1.5))
+                        .border_1()
+                        .border_color(pal.fg_muted),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(0.0))
+                        .left(px(0.0))
+                        .w(px(8.0))
+                        .h(px(8.0))
+                        .rounded(px(1.5))
+                        .bg(pal.titlebar_bg)
+                        .border_1()
+                        .border_color(pal.fg_muted),
+                )
+        } else {
+            div()
+                .w(px(10.0))
+                .h(px(10.0))
+                .rounded(px(1.5))
+                .border_1()
+                .border_color(pal.fg_muted)
+        };
+
+        div()
+            .id("titlebar-window-controls")
+            .h_full()
+            .ml(px(8.0))
+            .border_l_1()
+            .border_color(pal.border)
+            .flex()
+            .items_stretch()
+            .child(
+                div()
+                    .id("win-btn-min")
+                    .w(px(42.0))
+                    .h_full()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(pal.hover))
+                    .on_click(|_, window, _| {
+                        window.minimize_window();
+                    })
+                    .child(div().w(px(10.0)).h(px(1.25)).bg(pal.fg_muted)),
+            )
+            .child(
+                div()
+                    .id("win-btn-max")
+                    .w(px(42.0))
+                    .h_full()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(pal.hover))
+                    .on_click(|_, window, _| {
+                        window.zoom_window();
+                    })
+                    .child(max_icon),
+            )
+            .child(
+                div()
+                    .id("win-btn-close")
+                    .w(px(42.0))
+                    .h_full()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(15.0))
+                    .text_color(pal.fg_muted)
+                    .hover(|s| s.bg(pal.window_close_hover).text_color(gpui::white()))
+                    .on_click(|_, window, _| {
+                        window.remove_window();
+                    })
+                    .child("✕"),
+            )
+    });
+
+    let right_col = div()
+        .h_full()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_end()
+        .when(native_title_bar, |el| el.pr(px(8.0)))
+        .child(theme_btn)
+        .when_some(window_controls, |el, ctrl| el.child(ctrl));
 
     div()
         .id("marksi-titlebar")
         .relative()
         .w_full()
-        .h(px(40.0))
-        .px(px(12.0))
+        .flex_none()
+        .h(px(TITLEBAR_HEIGHT))
         .bg(pal.titlebar_bg)
         .border_b_1()
         .border_color(pal.border)
         .flex()
         .items_center()
-        .justify_between()
-        .gap(px(10.0))
-        // Left: Brand + 1-click Menu Bar
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .id("sidebar-toggle-top")
-                        .px(px(7.0))
-                        .py(px(3.0))
-                        .rounded(px(6.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.accent)
-                        .bg(pal.accent_soft)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sidebar_open = !this.sidebar_open;
-                            cx.notify();
-                        }))
-                        .child("MarkSI"),
-                )
-                .children(menu_items.iter().map(|&(section, label_key)| {
-                    let is_open = app.active_menu == Some(section);
-                    let text = app.t(label_key);
-                    div()
-                        .id(("menu-btn", section as usize))
-                        .px(px(7.0))
-                        .py(px(3.0))
-                        .rounded(px(5.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(if is_open { pal.fg } else { pal.fg_muted })
-                        .bg(if is_open {
-                            pal.badge_bg
-                        } else {
-                            pal.titlebar_bg
-                        })
-                        .hover(|s| s.bg(pal.badge_bg).text_color(pal.fg))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.active_menu = if this.active_menu == Some(section) {
-                                None
-                            } else {
-                                Some(section)
-                            };
-                            cx.notify();
-                        }))
-                        .child(text)
-                })),
-        )
-        // Center: Breadcrumb + 3-Mode Segmented Pill (源码 · 实时预览 · 阅读)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(pal.fg_muted)
-                        .max_w(px(260.0))
-                        .truncate()
-                        .child(breadcrumb),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .p(px(2.0))
-                        .rounded(px(8.0))
-                        .bg(pal.badge_bg)
-                        .border_1()
-                        .border_color(pal.border)
-                        .gap(px(2.0))
-                        .child(mode_pill(
-                            "mode-source",
-                            app.t("Source"),
-                            view_mode == ViewMode::Source,
-                            pal,
-                            cx.listener(|this, _, _, cx| {
-                                this.set_view_mode(ViewMode::Source);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(mode_pill(
-                            "mode-live",
-                            app.t("Live Preview"),
-                            view_mode == ViewMode::LivePreview,
-                            pal,
-                            cx.listener(|this, _, _, cx| {
-                                this.set_view_mode(ViewMode::LivePreview);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(mode_pill(
-                            "mode-reading",
-                            app.t("Reading"),
-                            view_mode == ViewMode::Reading,
-                            pal,
-                            cx.listener(|this, _, _, cx| {
-                                this.set_view_mode(ViewMode::Reading);
-                                cx.notify();
-                            }),
-                        )),
-                ),
-        )
-        // Right: Split View, Command Palette, Theme, Export, Settings
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(toolbar_btn(
-                    "btn-split",
-                    if split { "⊞ Split" } else { "⊟ Split" },
-                    split,
-                    pal,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_toggle_split(&ToggleSplitView, window, cx);
-                    }),
-                ))
-                .child(toolbar_btn(
-                    "btn-palette",
-                    "⌘P",
-                    false,
-                    pal,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_open_command_palette(&OpenCommandPalette, window, cx);
-                    }),
-                ))
-                .child(toolbar_btn(
-                    "btn-theme",
-                    if pal.is_dark { "◐" } else { "☀" },
-                    false,
-                    pal,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_cycle_theme(&CycleTheme, window, cx);
-                    }),
-                ))
-                .child(toolbar_btn(
-                    "btn-export",
-                    &app.t("Export"),
-                    false,
-                    pal,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_open_export(&OpenExport, window, cx);
-                    }),
-                ))
-                .child(toolbar_btn(
-                    "btn-settings",
-                    "⚙",
-                    false,
-                    pal,
-                    cx.listener(|this, _, window, cx| {
-                        this.on_open_settings(&OpenSettings, window, cx);
-                    }),
-                )),
-        )
-}
-
-pub fn render_menu_dropdown(
-    app: &StudioApp,
-    pal: &StudioPalette,
-    cx: &mut Context<StudioApp>,
-) -> Option<impl IntoElement> {
-    let section = app.active_menu?;
-    let left_px = match section {
-        MenuSection::File => 68.0,
-        MenuSection::Edit => 112.0,
-        MenuSection::Paragraph => 156.0,
-        MenuSection::Format => 210.0,
-        MenuSection::View => 260.0,
-        MenuSection::Themes => 306.0,
-        MenuSection::Help => 360.0,
-    };
-
-    let entries: Vec<(&'static str, String, &'static str)> = match section {
-        MenuSection::File => vec![
-            ("new", app.t("New"), "Ctrl+N"),
-            ("open", app.t("Open"), "Ctrl+O"),
-            ("open_folder", app.t("Open Folder"), "Ctrl+Shift+O"),
-            ("save", app.t("Save"), "Ctrl+S"),
-            ("export", app.t("Export"), "Ctrl+Shift+E"),
-            ("history", app.t("Local History"), ""),
-        ],
-        MenuSection::Edit => vec![
-            ("undo", app.t("Undo"), "Ctrl+Z"),
-            ("redo", app.t("Redo"), "Ctrl+Y"),
-            ("find", app.t("Find"), "Ctrl+F"),
-            ("replace", app.t("Replace"), "Ctrl+H"),
-        ],
-        MenuSection::Paragraph => vec![
-            ("h1", app.t("Heading 1"), "Ctrl+1"),
-            ("h2", app.t("Heading 2"), "Ctrl+2"),
-            ("h3", app.t("Heading 3"), "Ctrl+3"),
-            ("table", app.t("Table"), ""),
-            ("code_block", app.t("Code Block"), ""),
-            ("math_block", app.t("Math Block"), ""),
-            ("mermaid", "Mermaid".to_string(), ""),
-            ("task", app.t("Task List"), ""),
-        ],
-        MenuSection::Format => vec![
-            ("bold", app.t("Bold"), "Ctrl+B"),
-            ("italic", app.t("Italic"), "Ctrl+I"),
-            ("strike", app.t("Strikethrough"), ""),
-            ("inline_code", app.t("Inline Code"), "Ctrl+E"),
-            ("highlight", app.t("Highlight"), ""),
-            ("link", app.t("Link"), "Ctrl+K"),
-            ("wikilink", "[[WikiLink]]".to_string(), ""),
-        ],
-        MenuSection::View => vec![
-            ("toggle_sidebar", app.t("Sidebar"), "Ctrl+Shift+B"),
-            ("toggle_split", app.t("Split View"), "Ctrl+\\"),
-            ("focus", app.t("Focus Mode"), "F8"),
-            ("typewriter", app.t("Typewriter Mode"), "F9"),
-            ("palette", app.t("Command Palette"), "Ctrl+Shift+P"),
-        ],
-        MenuSection::Themes => vec![
-            ("theme_light", "Warm Paper Light".to_string(), ""),
-            ("theme_dark", "Blue-Graphite Dark".to_string(), ""),
-            ("theme_sepia", "Sepia Paper".to_string(), ""),
-            ("theme_contrast", "High Contrast".to_string(), ""),
-            ("theme_system", app.t("System"), ""),
-        ],
-        MenuSection::Help => vec![
-            ("settings", app.t("Preferences"), "Ctrl+,"),
-            ("about", app.t("About MarkSI"), ""),
-        ],
-    };
-
-    Some(
-        div()
-            .id("menu-dropdown")
-            .absolute()
-            .top(px(40.0))
-            .left(px(left_px))
-            .w(px(228.0))
-            .py(px(5.0))
-            .bg(pal.bg_elevated)
-            .border_1()
-            .border_color(pal.border)
-            .rounded(px(8.0))
-            .shadow_lg()
-            .flex()
-            .flex_col()
-            .children(
-                entries
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (id, label, shortcut))| {
-                        div()
-                            .id(("menu-item", idx))
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .text_xs()
-                            .text_color(pal.fg)
-                            .hover(|s| s.bg(pal.accent_soft))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.active_menu = None;
-                                this.dispatch_menu_id(id, window, cx);
-                            }))
-                            .child(label)
-                            .child(div().text_color(pal.fg_muted).child(shortcut))
-                    }),
-            ),
-    )
-}
-
-impl StudioApp {
-    pub fn dispatch_menu_id(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        use marksi_core::settings::ThemeMode;
-        use marksi_core::smart_typing::FormatCommand;
-        match id {
-            "new" => self.new_tab(),
-            "open" => self.on_open_file(&OpenFile, window, cx),
-            "open_folder" => self.on_open_folder(&OpenFolder, window, cx),
-            "save" => self.on_save_file(&SaveFile, window, cx),
-            "export" => self.on_open_export(&OpenExport, window, cx),
-            "history" => self.on_open_history(&OpenHistory, window, cx),
-            "undo" => {
-                self.active_tab_mut().buffer.undo();
-            }
-            "redo" => {
-                self.active_tab_mut().buffer.redo();
-            }
-            "find" => {
-                self.active_tab_mut().find_open = true;
-            }
-            "replace" => {
-                let tab = self.active_tab_mut();
-                tab.find_open = true;
-                tab.replace_open = true;
-            }
-            "h1" => self.format_active(FormatCommand::Heading(1)),
-            "h2" => self.format_active(FormatCommand::Heading(2)),
-            "h3" => self.format_active(FormatCommand::Heading(3)),
-            "table" => self.format_active(FormatCommand::Table),
-            "code_block" => self.format_active(FormatCommand::CodeBlock),
-            "math_block" => self.format_active(FormatCommand::MathBlock),
-            "mermaid" => self.format_active(FormatCommand::MermaidBlock),
-            "task" => self.format_active(FormatCommand::TaskList),
-            "bold" => self.format_active(FormatCommand::Bold),
-            "italic" => self.format_active(FormatCommand::Italic),
-            "strike" => self.format_active(FormatCommand::Strikethrough),
-            "inline_code" => self.format_active(FormatCommand::InlineCode),
-            "highlight" => self.format_active(FormatCommand::Highlight),
-            "link" => self.format_active(FormatCommand::Link),
-            "wikilink" => self.format_active(FormatCommand::WikiLink),
-            "toggle_sidebar" => self.on_toggle_sidebar(&ToggleSidebar, window, cx),
-            "toggle_split" => self.on_toggle_split(&ToggleSplitView, window, cx),
-            "focus" => self.on_toggle_focus(&ToggleFocusMode, window, cx),
-            "typewriter" => self.on_toggle_typewriter(&ToggleTypewriterMode, window, cx),
-            "palette" => self.on_open_command_palette(&OpenCommandPalette, window, cx),
-            "theme_light" => {
-                self.active_custom_theme = None;
-                self.settings.theme = ThemeMode::Light;
-                self.save_settings();
-            }
-            "theme_dark" => {
-                self.active_custom_theme = None;
-                self.settings.theme = ThemeMode::Dark;
-                self.save_settings();
-            }
-            "theme_sepia" => {
-                self.active_custom_theme = None;
-                self.settings.theme = ThemeMode::Sepia;
-                self.save_settings();
-            }
-            "theme_contrast" => {
-                self.active_custom_theme = None;
-                self.settings.theme = ThemeMode::Contrast;
-                self.save_settings();
-            }
-            "theme_system" => {
-                self.active_custom_theme = None;
-                self.settings.theme = ThemeMode::System;
-                self.save_settings();
-            }
-            "settings" => self.on_open_settings(&OpenSettings, window, cx),
-            "about" => self.on_open_about(&OpenAbout, window, cx),
-            _ => {}
-        }
-        cx.notify();
-    }
-}
-
-fn breadcrumb_label(app: &StudioApp) -> String {
-    let tab = app.active_tab();
-    if let (Some(root), Some(path)) = (&app.workspace_root, &tab.path) {
-        if let Ok(rel) = path.strip_prefix(root) {
-            let ws_name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let parts = rel.to_string_lossy().replace(['\\', '/'], " › ");
-            return format!("{ws_name} › {parts}");
-        }
-    }
-    tab.title.clone()
-}
-
-fn mode_pill(
-    id: &'static str,
-    label: String,
-    active: bool,
-    pal: &StudioPalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px(px(10.0))
-        .py(px(3.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .text_xs()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .bg(if active {
-            pal.bg_elevated
-        } else {
-            pal.badge_bg
-        })
-        .text_color(if active { pal.accent } else { pal.fg_muted })
-        .on_click(on_click)
-        .child(label)
-}
-
-fn toolbar_btn(
-    id: &'static str,
-    label: &str,
-    active: bool,
-    pal: &StudioPalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .text_xs()
-        .bg(if active {
-            pal.accent_soft
-        } else {
-            pal.titlebar_bg
-        })
-        .text_color(if active { pal.accent } else { pal.fg_muted })
-        .hover(|s| s.bg(pal.badge_bg).text_color(pal.fg))
-        .on_click(on_click)
-        .child(label.to_string())
+        .child(left_col)
+        .when_some(center_col, |el, c| el.child(c))
+        .child(right_col)
 }

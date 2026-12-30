@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
+
 use marksi_core::markdown::extract_outline;
 use marksi_core::settings::ExportOptions;
 use marksi_core::strict_markdown::extract_front_matter;
-use pdf_writer::{Content, Name, Pdf, Rect, Ref, Str, TextStr};
+use pdf_writer::{Content, Name, Pdf, Rect, Ref, TextStr};
 
 use crate::export_png::wrap_text_chars;
+use crate::pdf_font::EmbeddedFont;
+use crate::pdf_font_write::{show_pdf_text, write_embedded_font};
 
 struct PageLayout {
     width: f32,
@@ -200,6 +204,33 @@ pub fn export_markdown_pdf(
     }
 
     let total_pages = pages.len();
+    let header_texts: Vec<String> = if options.header.trim().is_empty() {
+        Vec::new()
+    } else {
+        (1..=total_pages)
+            .map(|page| format_header_footer(&options.header, &doc_title, page, total_pages))
+            .collect()
+    };
+    let footer_texts: Vec<String> = if options.footer.trim().is_empty() {
+        Vec::new()
+    } else {
+        (1..=total_pages)
+            .map(|page| format_header_footer(&options.footer, &doc_title, page, total_pages))
+            .collect()
+    };
+    let mut charset = BTreeSet::new();
+    for (_, line) in pages.iter().flatten() {
+        extend_chars(&mut charset, &line.text);
+    }
+    for text in header_texts.iter().chain(footer_texts.iter()) {
+        extend_chars(&mut charset, text);
+    }
+    let embedded_font = if charset.iter().any(|c| !c.is_ascii()) {
+        EmbeddedFont::load(&charset)
+    } else {
+        None
+    };
+
     let mut pdf = Pdf::new();
     let mut next_id = 1i32;
     let mut alloc = || {
@@ -210,10 +241,19 @@ pub fn export_markdown_pdf(
 
     let catalog_id = alloc();
     let page_tree_id = alloc();
-    let font_regular = alloc();
-    let font_bold = alloc();
-    let font_mono = alloc();
     let info_id = alloc();
+    let font_ids = if let Some(font) = &embedded_font {
+        let id = write_embedded_font(&mut pdf, font, &mut alloc);
+        [id, id, id]
+    } else {
+        let regular = alloc();
+        let bold = alloc();
+        let mono = alloc();
+        pdf.type1_font(regular).base_font(Name(b"Helvetica"));
+        pdf.type1_font(bold).base_font(Name(b"Helvetica-Bold"));
+        pdf.type1_font(mono).base_font(Name(b"Courier"));
+        [regular, bold, mono]
+    };
 
     let outline_headings = extract_outline(content, false);
     let outline_root_id = if outline_headings.is_empty() {
@@ -240,11 +280,6 @@ pub fn export_markdown_pdf(
         info.producer(TextStr("MarkSI Native Rust PDF Engine"));
     }
 
-    // Standard PDF Type 1 fonts.
-    pdf.type1_font(font_regular).base_font(Name(b"Helvetica"));
-    pdf.type1_font(font_bold).base_font(Name(b"Helvetica-Bold"));
-    pdf.type1_font(font_mono).base_font(Name(b"Courier"));
-
     // Page Tree.
     pdf.pages(page_tree_id)
         .kids(page_ids.iter().copied())
@@ -257,22 +292,32 @@ pub fn export_markdown_pdf(
         let mut stream = Content::new();
 
         // Optional running header & footer.
-        if !options.header.trim().is_empty() {
-            let hdr = format_header_footer(&options.header, &doc_title, idx + 1, total_pages);
+        if let Some(hdr) = header_texts.get(idx) {
             stream.set_fill_rgb(0.45, 0.45, 0.48);
             stream.begin_text();
             stream.set_font(Name(b"F1"), 8.5);
             stream.next_line(layout.margin_x, layout.height - layout.margin_y * 0.55);
-            stream.show(Str(&pdf_ascii_safe(&hdr)));
+            show_pdf_text(
+                &mut stream,
+                embedded_font.as_ref(),
+                hdr,
+                false,
+                (0.45, 0.45, 0.48),
+            );
             stream.end_text();
         }
-        if !options.footer.trim().is_empty() {
-            let ftr = format_header_footer(&options.footer, &doc_title, idx + 1, total_pages);
+        if let Some(ftr) = footer_texts.get(idx) {
             stream.set_fill_rgb(0.45, 0.45, 0.48);
             stream.begin_text();
             stream.set_font(Name(b"F1"), 8.5);
             stream.next_line(layout.margin_x, layout.margin_y * 0.45);
-            stream.show(Str(&pdf_ascii_safe(&ftr)));
+            show_pdf_text(
+                &mut stream,
+                embedded_font.as_ref(),
+                ftr,
+                false,
+                (0.45, 0.45, 0.48),
+            );
             stream.end_text();
         }
 
@@ -291,7 +336,13 @@ pub fn export_markdown_pdf(
                     stream.begin_text();
                     stream.set_font(Name(b"F2"), line.font_size);
                     stream.next_line(layout.margin_x, *y);
-                    stream.show(Str(&pdf_ascii_safe(&line.text)));
+                    show_pdf_text(
+                        &mut stream,
+                        embedded_font.as_ref(),
+                        &line.text,
+                        true,
+                        (0.11, 0.11, 0.10),
+                    );
                     stream.end_text();
                 }
                 PdfLineKind::Code => {
@@ -302,7 +353,13 @@ pub fn export_markdown_pdf(
                     stream.begin_text();
                     stream.set_font(Name(b"F3"), line.font_size);
                     stream.next_line(layout.margin_x + 6.0, *y);
-                    stream.show(Str(&pdf_ascii_safe(&line.text)));
+                    show_pdf_text(
+                        &mut stream,
+                        embedded_font.as_ref(),
+                        &line.text,
+                        false,
+                        (0.16, 0.17, 0.19),
+                    );
                     stream.end_text();
                 }
                 PdfLineKind::Quote => {
@@ -313,7 +370,13 @@ pub fn export_markdown_pdf(
                     stream.begin_text();
                     stream.set_font(Name(b"F1"), line.font_size);
                     stream.next_line(layout.margin_x + 10.0, *y);
-                    stream.show(Str(&pdf_ascii_safe(&line.text)));
+                    show_pdf_text(
+                        &mut stream,
+                        embedded_font.as_ref(),
+                        &line.text,
+                        false,
+                        (0.38, 0.37, 0.35),
+                    );
                     stream.end_text();
                 }
                 PdfLineKind::Paragraph => {
@@ -321,7 +384,13 @@ pub fn export_markdown_pdf(
                     stream.begin_text();
                     stream.set_font(Name(b"F1"), line.font_size);
                     stream.next_line(layout.margin_x, *y);
-                    stream.show(Str(&pdf_ascii_safe(&line.text)));
+                    show_pdf_text(
+                        &mut stream,
+                        embedded_font.as_ref(),
+                        &line.text,
+                        false,
+                        (0.13, 0.13, 0.12),
+                    );
                     stream.end_text();
                 }
             }
@@ -336,9 +405,9 @@ pub fn export_markdown_pdf(
         page.contents(content_id);
         let mut resources = page.resources();
         let mut fonts = resources.fonts();
-        fonts.pair(Name(b"F1"), font_regular);
-        fonts.pair(Name(b"F2"), font_bold);
-        fonts.pair(Name(b"F3"), font_mono);
+        fonts.pair(Name(b"F1"), font_ids[0]);
+        fonts.pair(Name(b"F2"), font_ids[1]);
+        fonts.pair(Name(b"F3"), font_ids[2]);
     }
 
     // PDF Outline bookmarks pointing to page 1 (or heading page estimate).
@@ -374,16 +443,12 @@ fn format_header_footer(template: &str, title: &str, page: usize, pages: usize) 
         .replace("{pages}", &pages.to_string())
 }
 
-fn pdf_ascii_safe(s: &str) -> Vec<u8> {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii() && !c.is_control() {
-                c as u8
-            } else if c.is_whitespace() {
-                b' '
-            } else {
-                b'?'
-            }
-        })
-        .collect()
+fn extend_chars(set: &mut BTreeSet<char>, text: &str) {
+    for ch in text.chars() {
+        if ch == '\t' {
+            set.insert(' ');
+        } else if !ch.is_control() {
+            set.insert(ch);
+        }
+    }
 }

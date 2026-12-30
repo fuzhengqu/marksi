@@ -7,7 +7,8 @@ documentation lives in [README.md](README.md) and [README.en.md](README.en.md).
 
 Prerequisites:
 
-- Rust stable (`cargo`, `rustfmt`, `clippy`)
+- Rust 1.101.0 with `rustfmt` and `clippy` (pinned by `rust-toolchain.toml`; run
+  `rustup show` once to install it)
 - Windows: Visual Studio Build Tools with the "Desktop development with C++"
   workload and the Windows SDK (including `fxc.exe` for GPUI Direct3D 11 shaders)
 - Linux: GPUI desktop development libraries (`build-essential`, `libssl-dev`,

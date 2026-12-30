@@ -1,170 +1,190 @@
-use gpui::{div, img, prelude::*, px, ClipboardItem, Context, FontWeight, IntoElement, ObjectFit};
-use marksi_core::gallery::build_image_markdown;
+use gpui::{
+    div, img, prelude::*, px, ClickEvent, Context, FontWeight, IntoElement, MouseButton, ObjectFit,
+};
 
 use crate::app_state::StudioApp;
-use crate::tab_state::{ActiveModal, LightboxState};
-use crate::theme::StudioPalette;
+use crate::dialogs::state::LightboxState;
+use crate::theme::{hex, rgba_alpha, StudioPalette, FONT_MONO, RADIUS_SM};
 
+pub const LIGHTBOX_MIN_ZOOM: f32 = 0.5;
+pub const LIGHTBOX_MAX_ZOOM: f32 = 4.0;
+pub const LIGHTBOX_ZOOM_STEP: f32 = 0.25;
+
+pub fn adjust_lightbox_zoom(lb: &mut LightboxState, delta: f32) {
+    lb.zoom = (lb.zoom + delta).clamp(LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM);
+}
+
+/// 1:1 port of `.image-lightbox` in `main:src/components/PreviewPane.tsx` + `app.css`.
+/// Full-window dark backdrop (`rgba(13, 16, 18, 0.88)`), top bar (alt + zoom out/pct/in/reset/close),
+/// centered zoomable image stage. Keyboard `+`/`-`/`0`/`Esc` handled in `keyboard.rs`.
 pub fn render_lightbox(
     app: &StudioApp,
     lb: &LightboxState,
-    pal: &StudioPalette,
+    _pal: &StudioPalette,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
     let safe_path = app.resolve_safe_local_image(&lb.path.to_string_lossy());
-    let dims = match (lb.width, lb.height) {
-        (Some(w), Some(h)) => format!("{w}×{h}"),
-        _ => "Auto".to_string(),
-    };
-    let kb = (lb.size as f64 / 1024.0).max(0.1);
-    let md_link = build_image_markdown(&lb.name, &lb.relative_path);
-    let reveal_path = lb.path.clone();
     let zoom_pct = (lb.zoom * 100.0).round() as u32;
-    let img_max = (420.0 * lb.zoom).clamp(180.0, 960.0);
+    let base_w = (760.0 * lb.zoom).clamp(240.0, 2800.0);
+    let base_h = (520.0 * lb.zoom).clamp(180.0, 2000.0);
+    let alt_text = if lb.alt.is_empty() {
+        lb.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        lb.alt.clone()
+    };
 
     div()
-        .id("lightbox-modal")
-        .w(px(740.0))
-        .p(px(14.0))
-        .rounded(px(12.0))
-        .bg(pal.bg_elevated)
-        .border_1()
-        .border_color(pal.border)
-        .shadow_lg()
+        .id("image-lightbox")
+        .absolute()
+        .inset_0()
+        .bg(rgba_alpha(13, 16, 18, 0.88))
         .flex()
         .flex_col()
-        .gap(px(10.0))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.dialogs.close_all();
+                cx.notify();
+            }),
+        )
+        // Top toolbar (`.image-lightbox-toolbar`)
         .child(
             div()
+                .id("lightbox-toolbar")
                 .flex()
                 .items_center()
                 .justify_between()
+                .gap(px(16.0))
+                .px(px(16.0))
+                .py(px(12.0))
+                .border_b_1()
+                .border_color(rgba_alpha(255, 255, 255, 0.12))
+                .text_color(hex("#f2f4f5"))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.fg)
-                                .child(lb.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(pal.fg_muted)
-                                .child(format!("{dims} · {kb:.1} KB · {zoom_pct}%")),
-                        ),
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(alt_text),
                 )
                 .child(
                     div()
                         .flex()
-                        .gap(px(5.0))
-                        .child(lb_btn(
+                        .flex_none()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(lb_icon_btn(
                             "lb-zoom-out",
                             "−",
-                            pal,
+                            false,
                             cx.listener(|this, _, _, cx| {
-                                if let ActiveModal::Lightbox(ref mut s) = this.active_modal {
-                                    s.zoom = (s.zoom - 0.25).max(0.5);
+                                if let Some(ref mut lb) = this.dialogs.lightbox {
+                                    adjust_lightbox_zoom(lb, -LIGHTBOX_ZOOM_STEP);
                                 }
                                 cx.notify();
                             }),
                         ))
-                        .child(lb_btn(
-                            "lb-zoom-reset",
-                            "1:1",
-                            pal,
-                            cx.listener(|this, _, _, cx| {
-                                if let ActiveModal::Lightbox(ref mut s) = this.active_modal {
-                                    s.zoom = 1.0;
-                                }
-                                cx.notify();
-                            }),
-                        ))
-                        .child(lb_btn(
+                        .child(
+                            div()
+                                .min_w(px(46.0))
+                                .font_family(FONT_MONO)
+                                .text_size(px(11.0))
+                                .text_color(hex("#cfd6da"))
+                                .text_center()
+                                .child(format!("{zoom_pct}%")),
+                        )
+                        .child(lb_icon_btn(
                             "lb-zoom-in",
                             "+",
-                            pal,
+                            false,
                             cx.listener(|this, _, _, cx| {
-                                if let ActiveModal::Lightbox(ref mut s) = this.active_modal {
-                                    s.zoom = (s.zoom + 0.25).min(2.5);
+                                if let Some(ref mut lb) = this.dialogs.lightbox {
+                                    adjust_lightbox_zoom(lb, LIGHTBOX_ZOOM_STEP);
                                 }
                                 cx.notify();
                             }),
                         ))
-                        .child(lb_btn(
-                            "lb-copy-md",
-                            &app.t("Copy Markdown"),
-                            pal,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(md_link.clone()));
-                                this.status_toast = Some("Copied Markdown image link".to_string());
+                        .child(lb_icon_btn(
+                            "lb-zoom-reset",
+                            "↺",
+                            false,
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(ref mut lb) = this.dialogs.lightbox {
+                                    lb.zoom = 1.0;
+                                }
                                 cx.notify();
                             }),
                         ))
-                        .child(lb_btn(
-                            "lb-reveal",
-                            &app.t("Reveal"),
-                            pal,
-                            cx.listener(move |_, _, _, _| {
-                                if let Some(parent) = reveal_path.parent() {
-                                    let _ = open::that(parent);
-                                }
-                            }),
-                        ))
-                        .child(lb_btn(
+                        .child(lb_icon_btn(
                             "lb-close",
                             "×",
-                            pal,
+                            true,
                             cx.listener(|this, _, _, cx| {
-                                this.active_modal = ActiveModal::None;
+                                this.dialogs.close_all();
                                 cx.notify();
                             }),
                         )),
                 ),
         )
+        // Centered stage (`.image-lightbox-stage`)
         .child(
             div()
-                .w_full()
-                .h(px(440.0))
-                .rounded(px(8.0))
-                .bg(pal.bg)
-                .border_1()
-                .border_color(pal.border)
+                .id("lightbox-stage")
+                .flex_1()
+                .min_h_0()
+                .p(px(28.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
                 .when_some(safe_path, |el, canon| {
                     el.child(
-                        img(canon)
-                            .max_w(px(img_max * 1.4))
-                            .max_h(px(img_max))
-                            .object_fit(ObjectFit::Contain),
+                        div()
+                            .id("lightbox-img-wrap")
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                img(canon)
+                                    .max_w(px(base_w))
+                                    .max_h(px(base_h))
+                                    .rounded(px(4.0))
+                                    .shadow_lg()
+                                    .object_fit(ObjectFit::Contain),
+                            ),
                     )
                 }),
         )
 }
 
-fn lb_btn(
+fn lb_icon_btn(
     id: &'static str,
-    label: &str,
-    pal: &StudioPalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+    symbol: &'static str,
+    extra_ml: bool,
+    on_click: impl Fn(&ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
+    let hover = rgba_alpha(255, 255, 255, 0.12);
     div()
         .id(id)
-        .px(px(8.0))
-        .py(px(3.0))
-        .rounded(px(5.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(30.0))
+        .h(px(30.0))
+        .when(extra_ml, |el| el.ml(px(6.0)))
+        .rounded(px(RADIUS_SM))
         .cursor_pointer()
-        .bg(pal.badge_bg)
-        .text_xs()
-        .text_color(pal.fg)
-        .hover(|s| s.bg(pal.accent_soft).text_color(pal.accent))
+        .text_size(px(15.0))
+        .text_color(hex("#e7ebed"))
+        .hover(move |s| s.bg(hover))
         .on_click(on_click)
-        .child(label.to_string())
+        .child(symbol)
 }

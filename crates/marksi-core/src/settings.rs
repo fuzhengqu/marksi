@@ -1,212 +1,23 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 
 pub use crate::custom_themes::*;
 use crate::document::write_atomic;
-use crate::i18n::Language;
+use crate::i18n::{normalize_language, Language};
 use crate::markdown::TextDirection;
+use crate::security::TrustedToolsConfig;
+pub use crate::settings_export::*;
+pub use crate::settings_json::*;
+pub use crate::settings_shortcuts::*;
 
-pub const ZOOM_MIN: f32 = 0.8;
-pub const ZOOM_MAX: f32 = 1.6;
+pub const MAX_RECENT: usize = 12;
+pub const MAX_PINNED: usize = 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeMode {
-    System,
-    Light,
-    Dark,
-    Sepia,
-    Contrast,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ResolvedTheme {
-    Light,
-    Dark,
-    Sepia,
-    Contrast,
-}
-
-impl ThemeMode {
-    pub fn resolve(self, system_dark: bool) -> ResolvedTheme {
-        match self {
-            Self::System => {
-                if system_dark {
-                    ResolvedTheme::Dark
-                } else {
-                    ResolvedTheme::Light
-                }
-            }
-            Self::Light => ResolvedTheme::Light,
-            Self::Dark => ResolvedTheme::Dark,
-            Self::Sepia => ResolvedTheme::Sepia,
-            Self::Contrast => ResolvedTheme::Contrast,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ViewMode {
-    Source,
-    Preview,
-    Reading,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ExportProfile {
-    Document,
-    Print,
-    Minimal,
-    Custom,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportOptions {
-    pub profile: ExportProfile,
-    pub use_front_matter: bool,
-    pub include_metadata_tags: bool,
-    pub include_document_info: bool,
-    pub page_size: String,
-    pub orientation: String,
-    pub margin: String,
-    pub header: String,
-    pub footer: String,
-}
-
-impl Default for ExportOptions {
-    fn default() -> Self {
-        Self {
-            profile: ExportProfile::Document,
-            use_front_matter: true,
-            include_metadata_tags: true,
-            include_document_info: false,
-            page_size: "a4".to_string(),
-            orientation: "portrait".to_string(),
-            margin: "normal".to_string(),
-            header: String::new(),
-            footer: String::new(),
-        }
-    }
-}
-
-impl ExportOptions {
-    pub fn preset(profile: ExportProfile) -> Self {
-        match profile {
-            ExportProfile::Document => Self::default(),
-            ExportProfile::Print => Self {
-                profile: ExportProfile::Print,
-                header: "{title}".to_string(),
-                footer: "{page} / {pages}".to_string(),
-                ..Self::default()
-            },
-            ExportProfile::Minimal => Self {
-                profile: ExportProfile::Minimal,
-                use_front_matter: false,
-                include_metadata_tags: false,
-                margin: "narrow".to_string(),
-                ..Self::default()
-            },
-            ExportProfile::Custom => Self {
-                profile: ExportProfile::Custom,
-                ..Self::default()
-            },
-        }
-    }
-
-    pub fn page_css(&self, title: &str) -> String {
-        let size = match self.page_size.as_str() {
-            "letter" => "Letter",
-            "legal" => "Legal",
-            _ => "A4",
-        };
-        let orient = if self.orientation == "landscape" {
-            "landscape"
-        } else {
-            "portrait"
-        };
-        let margin = match self.margin.as_str() {
-            "narrow" => "10mm 12mm",
-            "wide" => "26mm 24mm",
-            _ => "18mm 16mm",
-        };
-        let mut boxes = String::new();
-        if !self.header.trim().is_empty() {
-            boxes.push_str(&format!(
-                "  @top-center {{ content: {}; color: #6f7378; font-size: 9pt; }}\n",
-                css_content_expr(&self.header, title)
-            ));
-        }
-        if !self.footer.trim().is_empty() {
-            boxes.push_str(&format!(
-                "  @bottom-center {{ content: {}; color: #6f7378; font-size: 9pt; }}\n",
-                css_content_expr(&self.footer, title)
-            ));
-        }
-        format!("@page {{\n  size: {size} {orient};\n  margin: {margin};\n{boxes}}}")
-    }
-}
-
-fn css_escape_str(value: &str) -> String {
-    format!(
-        "\"{}\"",
-        value
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace(['\r', '\n'], " ")
-    )
-}
-
-fn css_content_expr(template: &str, title: &str) -> String {
-    let replaced = template
-        .replace("{title}", title)
-        .replace("{page}", "\" counter(page) \"")
-        .replace("{pages}", "\" counter(pages) \"");
-    let _ = replaced;
-    let mut parts = Vec::new();
-    let mut rest = template;
-    while !rest.is_empty() {
-        let next_pos = ["{title}", "{page}", "{pages}"]
-            .iter()
-            .filter_map(|tok| rest.find(tok).map(|idx| (idx, *tok)))
-            .min_by_key(|(idx, _)| *idx);
-        match next_pos {
-            Some((idx, tok)) => {
-                let prefix = rest[..idx].trim();
-                if !prefix.is_empty() {
-                    parts.push(css_escape_str(prefix));
-                }
-                match tok {
-                    "{title}" => parts.push(css_escape_str(title)),
-                    "{page}" => parts.push("counter(page)".to_string()),
-                    "{pages}" => parts.push("counter(pages)".to_string()),
-                    _ => {}
-                }
-                rest = &rest[idx + tok.len()..];
-            }
-            None => {
-                let tail = rest.trim();
-                if !tail.is_empty() {
-                    parts.push(css_escape_str(tail));
-                }
-                break;
-            }
-        }
-    }
-    if parts.is_empty() {
-        "\"\"".to_string()
-    } else {
-        parts.join(" ")
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedEntry {
     pub path: String,
@@ -214,7 +25,7 @@ pub struct PinnedEntry {
     pub is_dir: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentFile {
     pub path: String,
@@ -222,7 +33,7 @@ pub struct RecentFile {
     pub last_opened: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowBoundsRecord {
     pub x: f32,
@@ -232,13 +43,31 @@ pub struct WindowBoundsRecord {
     pub maximized: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct SessionRecord {
-    pub open_tabs: Vec<String>,
-    pub active_tab: Option<String>,
+    #[serde(alias = "activeTab")]
+    pub document_path: Option<String>,
     pub workspace_path: Option<String>,
     pub view_mode: ViewMode,
+}
+
+mod text_direction_serde {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(dir: &TextDirection, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(text_direction_as_str(*dir))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<TextDirection, D::Error> {
+        let raw = String::deserialize(d)?;
+        match raw.to_ascii_lowercase().as_str() {
+            "auto" => Ok(TextDirection::Auto),
+            "ltr" => Ok(TextDirection::Ltr),
+            "rtl" => Ok(TextDirection::Rtl),
+            _ => Ok(TextDirection::Auto),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,8 +78,10 @@ pub struct AppSettings {
     pub custom_theme: String,
     pub editor_font_size: u16,
     pub content_width: u16,
+    pub sidebar_open: bool,
     pub sidebar_width: u16,
     pub zoom_level: f32,
+    pub spellcheck: bool,
     pub auto_save: bool,
     pub auto_save_delay_ms: u64,
     pub image_asset_folder: String,
@@ -265,15 +96,19 @@ pub struct AppSettings {
     pub emoji_autocomplete: bool,
     pub strict_mode: bool,
     pub render_raw_html: bool,
+    pub export_options: ExportOptions,
+    pub custom_export_program: String,
+    pub custom_export_args: String,
+    pub pandoc_path: String,
     pub flat_file_list: bool,
     pub local_history: bool,
+    pub large_file_optimizations: bool,
     pub native_title_bar: bool,
+    #[serde(with = "text_direction_serde")]
     pub text_direction: TextDirection,
     pub remember_window_frame: bool,
     pub restore_session: bool,
     pub check_updates_automatically: bool,
-    pub show_line_numbers_in_code: bool,
-    pub export_options: ExportOptions,
     pub shortcuts: BTreeMap<String, String>,
     pub recent: Vec<RecentFile>,
     pub pinned: Vec<PinnedEntry>,
@@ -284,13 +119,15 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            language: Language::from_system_locale(),
+            language: Language::ZhHans,
             theme: ThemeMode::System,
             custom_theme: String::new(),
             editor_font_size: 16,
             content_width: 860,
+            sidebar_open: true,
             sidebar_width: 270,
             zoom_level: 1.0,
+            spellcheck: true,
             auto_save: false,
             auto_save_delay_ms: 1_500,
             image_asset_folder: "assets".to_string(),
@@ -305,15 +142,18 @@ impl Default for AppSettings {
             emoji_autocomplete: true,
             strict_mode: true,
             render_raw_html: false,
+            export_options: ExportOptions::default(),
+            custom_export_program: String::new(),
+            custom_export_args: String::new(),
+            pandoc_path: String::new(),
             flat_file_list: false,
             local_history: true,
+            large_file_optimizations: true,
             native_title_bar: false,
             text_direction: TextDirection::Auto,
             remember_window_frame: true,
             restore_session: true,
             check_updates_automatically: false,
-            show_line_numbers_in_code: false,
-            export_options: ExportOptions::default(),
             shortcuts: default_shortcuts(),
             recent: Vec::new(),
             pinned: Vec::new(),
@@ -328,20 +168,89 @@ impl AppSettings {
         self.editor_font_size = self.editor_font_size.clamp(14, 22);
         self.content_width = self.content_width.clamp(680, 1100);
         self.sidebar_width = self.sidebar_width.clamp(180, 520);
-        self.zoom_level = (self.zoom_level.clamp(ZOOM_MIN, ZOOM_MAX) * 10.0).round() / 10.0;
-        self.auto_save_delay_ms = self.auto_save_delay_ms.clamp(800, 5_000);
-        if self.image_asset_folder.trim().is_empty() || self.image_asset_folder.contains("..") {
-            self.image_asset_folder = "assets".to_string();
+        self.zoom_level = clamp_zoom(self.zoom_level);
+        if !AUTO_SAVE_DELAYS.contains(&self.auto_save_delay_ms) {
+            self.auto_save_delay_ms = 1_500;
         }
+        self.image_asset_folder = normalize_relative_folder(&self.image_asset_folder)
+            .filter(|f| !f.is_empty() && f.chars().count() <= 120)
+            .unwrap_or_else(|| "assets".to_string());
+        self.custom_export_program = self.custom_export_program.chars().take(1_024).collect();
+        self.custom_export_args = self.custom_export_args.chars().take(32_768).collect();
+        self.pandoc_path = self.pandoc_path.chars().take(4_096).collect();
+        self.image_root_path = self.image_root_path.chars().take(4_096).collect();
+        self.image_root_url = self.image_root_url.chars().take(4_096).collect();
+        if !is_valid_custom_theme_name(&self.custom_theme) {
+            self.custom_theme.clear();
+        }
+        self.export_options = self.export_options.normalized();
+        self.shortcuts = normalize_shortcuts(&self.shortcuts);
+        self.recent.truncate(MAX_RECENT);
+        dedupe_pins(&mut self.pinned);
         self
     }
 
     pub fn load_from(path: &Path) -> Self {
-        fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .map(Self::clamped)
-            .unwrap_or_default()
+        let Ok(meta) = fs::metadata(path) else {
+            return Self::with_system_language();
+        };
+        if !meta.is_file() || meta.len() > MAX_SETTINGS_BYTES as u64 {
+            return Self::with_system_language();
+        }
+        let Ok(bytes) = fs::read(path) else {
+            return Self::with_system_language();
+        };
+        let Ok(raw) = serde_json::from_slice::<Value>(&bytes) else {
+            return Self::with_system_language();
+        };
+        Self::from_persisted_value(&raw)
+    }
+
+    fn with_system_language() -> Self {
+        Self {
+            language: Language::from_system_locale(),
+            ..Self::default()
+        }
+    }
+
+    fn from_persisted_value(raw: &Value) -> Self {
+        let Some(root) = raw.as_object() else {
+            return Self::with_system_language();
+        };
+        // Support legacy Zustand persist wrapper `{ "state": { "theme": ..., "settings": { ... } } }`.
+        let merged_obj = if let Some(state) = root.get("state").and_then(Value::as_object) {
+            flatten_legacy_store(state)
+        } else if root.get("settings").and_then(Value::as_object).is_some() {
+            flatten_legacy_store(root)
+        } else {
+            root.clone()
+        };
+
+        let explicit_language = merged_obj
+            .get("language")
+            .and_then(Value::as_str)
+            .and_then(normalize_language);
+        let mut sanitized = merged_obj.clone();
+        if explicit_language.is_none() {
+            sanitized.remove("language");
+        }
+        if let Some(theme_val) = merged_obj.get("theme").and_then(Value::as_str) {
+            let norm = ThemeMode::normalize(theme_val);
+            sanitized.insert("theme".to_string(), serde_json::to_value(norm).unwrap());
+        } else {
+            sanitized.remove("theme");
+        }
+
+        let mut loaded = serde_json::from_value::<Self>(Value::Object(sanitized))
+            .unwrap_or_else(|_| Self::with_system_language());
+        loaded.language = explicit_language.unwrap_or_else(Language::from_system_locale);
+        if let Some(eo) = merged_obj.get("exportOptions") {
+            loaded.export_options = normalize_export_options(eo);
+        }
+        if let Some(sc) = merged_obj.get("shortcuts") {
+            loaded.shortcuts = normalize_shortcuts_value(Some(sc));
+        }
+        loaded.clamped()
     }
 
     pub fn save_to(&self, path: &Path) -> Result<(), String> {
@@ -353,35 +262,116 @@ impl AppSettings {
             serde_json::to_vec_pretty(self).map_err(|e| format!("Cannot encode settings: {e}"))?;
         write_atomic(path, &bytes)
     }
+
+    /// Saves `current` after merging it onto whatever is already on disk, using
+    /// `baseline` (the snapshot loaded when this window opened) as the common
+    /// ancestor. Top-level keys changed by this window win; keys this window did
+    /// not touch keep the value another window wrote. Prevents one window from
+    /// silently reverting theme, shortcuts, recent files, or pins edited in
+    /// another window.
+    pub fn save_merged_to(path: &Path, baseline: &Self, current: &Self) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Cannot create settings folder: {e}"))?;
+        }
+        let current_value =
+            serde_json::to_value(current).map_err(|e| format!("Cannot encode settings: {e}"))?;
+        let disk_value = fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        let merged = match (serde_json::to_value(baseline).ok(), disk_value) {
+            (Some(baseline_value), Some(disk)) => {
+                merge_settings_values(&baseline_value, &current_value, &disk)
+            }
+            _ => current_value,
+        };
+        let bytes = serde_json::to_vec_pretty(&merged)
+            .map_err(|e| format!("Cannot encode settings: {e}"))?;
+        write_atomic(path, &bytes)
+    }
+
+    pub fn to_trusted_tools_config(&self) -> TrustedToolsConfig {
+        TrustedToolsConfig {
+            pandoc_path: self.pandoc_path.clone(),
+            custom_export_program: self.custom_export_program.clone(),
+            custom_export_args: self.custom_export_args.clone(),
+        }
+    }
+
+    pub fn sync_from_trusted_tools(&mut self, tools: &TrustedToolsConfig) {
+        self.pandoc_path = tools.pandoc_path.clone();
+        self.custom_export_program = tools.custom_export_program.clone();
+        self.custom_export_args = tools.custom_export_args.clone();
+    }
 }
 
-pub fn default_shortcuts() -> BTreeMap<String, String> {
-    let pairs = [
-        ("new", "Ctrl+N"),
-        ("newWindow", "Ctrl+Shift+N"),
-        ("open", "Ctrl+O"),
-        ("openFolder", "Ctrl+Shift+O"),
-        ("save", "Ctrl+S"),
-        ("saveAs", "Ctrl+Shift+S"),
-        ("quickOpen", "Ctrl+P"),
-        ("commandPalette", "Ctrl+Shift+P"),
-        ("searchWorkspace", "Ctrl+Shift+F"),
-        ("find", "Ctrl+F"),
-        ("replace", "Ctrl+H"),
-        ("toggleSidebar", "Ctrl+Shift+B"),
-        ("toggleView", "Ctrl+/"),
-        ("toggleSplit", "Ctrl+\\"),
-        ("settings", "Ctrl+,"),
-        ("focusMode", "Ctrl+Alt+F"),
-        ("typewriterMode", "Ctrl+Alt+T"),
-        ("readOnly", "Ctrl+Alt+R"),
-        ("insertImage", "Ctrl+Shift+I"),
-        ("zoomIn", "Ctrl+="),
-        ("zoomOut", "Ctrl+-"),
-        ("zoomReset", "Ctrl+0"),
-    ];
-    pairs
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect()
+fn merge_settings_values(baseline: &Value, current: &Value, disk: &Value) -> Value {
+    let Some(current_map) = current.as_object() else {
+        return current.clone();
+    };
+    let Some(disk_map) = disk.as_object() else {
+        return current.clone();
+    };
+    // Legacy wrapped 0.72 settings files are replaced by the flat schema.
+    if disk_map.contains_key("state") || disk_map.contains_key("settings") {
+        return current.clone();
+    }
+    let baseline_map = baseline.as_object();
+    let mut merged = disk_map.clone();
+    for (key, value) in current_map {
+        let unchanged = baseline_map.and_then(|map| map.get(key)) == Some(value);
+        if !unchanged {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    Value::Object(merged)
+}
+
+fn flatten_legacy_store(state: &serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
+    let mut out = state
+        .get("settings")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    for key in [
+        "theme",
+        "sidebarOpen",
+        "sidebarWidth",
+        "recent",
+        "pinned",
+        "windowBounds",
+        "lastSession",
+    ] {
+        if let Some(val) = state.get(key) {
+            out.insert(key.to_string(), val.clone());
+        }
+    }
+    out
+}
+
+fn dedupe_pins(pinned: &mut Vec<PinnedEntry>) {
+    let mut seen = HashSet::new();
+    let mut kept = Vec::new();
+    for entry in pinned.drain(..) {
+        let path = entry.path.trim().to_string();
+        let name = entry.name.trim().to_string();
+        if path.is_empty() || name.is_empty() {
+            continue;
+        }
+        let key = path
+            .trim_start_matches(r"\\?\")
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        if seen.insert(key) {
+            kept.push(PinnedEntry {
+                path,
+                name,
+                is_dir: entry.is_dir,
+            });
+            if kept.len() >= MAX_PINNED {
+                break;
+            }
+        }
+    }
+    *pinned = kept;
 }

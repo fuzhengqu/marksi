@@ -7,6 +7,10 @@ automatable layer plus honest documentation of manual OS-level checks.
 
 ## Required 10-gate verification suite (MarkSI 0.73)
 
+All Rust gates run on the repository-pinned toolchain declared in
+`rust-toolchain.toml` (`1.101.0` with `rustfmt` and `clippy`); CI installs that
+toolchain with `rustup show` instead of a floating `stable` default.
+
 Run from the repository root:
 
 1. **Modularity gate**: verify every `.rs` file under `crates/` has `<= 500`
@@ -54,15 +58,16 @@ Run from the repository root:
 A change is deliverable only when all of these are true:
 
 1. Every `.rs` file in `crates/` stays at or below 500 lines.
-2. Domain, security, parser, and filesystem changes have tests in
+2. Domain, security, parser, i18n, and filesystem changes have tests in
    `crates/marksi-core`.
 3. Math, Mermaid, syntax highlighting, HTML/PDF/PNG export, and Pandoc changes
    have tests in `crates/marksi-render`.
-4. User-visible studio UI changes have headless `#[gpui::test]` coverage in
+4. User-visible UI changes have headless `#[gpui::test]` coverage in
    `crates/marksi-app/src/ui_tests.rs`.
 5. Governance script changes have `node:test` coverage in `scripts/__tests__/`.
 6. Fixed bugs include a regression test that would have caught them.
-7. All 10 gates exit `0` with zero warnings.
+7. All 10 gates exit `0` with zero warnings on the pinned Rust 1.101.0
+   toolchain.
 8. Manual OS-level limitations are recorded honestly below rather than claimed
    as automated.
 
@@ -102,19 +107,31 @@ A change is deliverable only when all of these are true:
     panics.
   - `chinese_smart_quotes_multi_cursor_and_completion_triggers`: verifies
     Chinese smart-quote parity (`他说“你好”`), multi-cursor formatting that skips
-    code fences, and `/` / `[[` / `#` / `:` completion trigger detection.
+    code fences, and completion trigger detection.
   - `round_trips_encodings_rope_utf16_tables_knowledge_and_gallery`: verifies
     GB18030 + CRLF and UTF-16LE BOM round-trips, Rope UTF-16 IME offsets and
-    multi-cursor undo/redo, CJK-aligned GFM table edits, `KnowledgeIndex`
-    resolution and tag trees, and `scan_workspace_gallery` +
-    `rename_gallery_asset` link rewriting.
+    multi-cursor undo/redo, and CJK-aligned GFM table edits (along with core
+    indexing and asset-helper round-trips).
+  - `global_active_document_registry_blocks_duplicate_acquires`: verifies the
+    process-wide registry rejects a second acquire of the same canonical path
+    across windows and releases the path on drop.
 - **Core module unit tests**:
-  - `single_instance.rs`: loopback file handoff + live 64 KiB DoS resilience
-    test verifying legitimate secondary launches still succeed.
-  - `gallery.rs`, `history.rs` (including `prune_orphan_history`),
-    `knowledge.rs`, `markdown.rs`, `paste.rs` (URL wrap, TSV-to-table, safe
-    HTML-to-Markdown), `strict_markdown.rs`, `table_model.rs`, `update.rs`
-    (monotonic version parsing and repo URL prefix validation).
+  - `i18n*.rs` & `tests/i18n_tests.rs`: 535-key and 17-search-phrase parity
+    across `en`, `zh-Hans`, and `zh-Hant`, placeholder preservation, legacy
+    `zh-CN`/`zh-TW` normalization, and system-language detection.
+  - `tests/settings_tests.rs` & `settings.rs`: default and original `main`
+    parity, shortcuts/JSON/export-option validation, backward-compatible parsing,
+    custom theme sanitization, and
+    `merged_settings_save_preserves_other_window_changes` (top-level-key
+    three-way merge against a per-window baseline).
+  - `single_instance.rs`: loopback file handoff, folder handoff acceptance,
+    UNC/device/non-text rejection, and live 64 KiB DoS resilience verifying
+    legitimate secondary launches still succeed.
+  - `history.rs` (including `prune_orphan_history`), `markdown.rs` (including
+    `rope_stats_match_str_stats` proving Rope-based word/char/line counts match
+    `&str` output), `paste.rs` (URL wrap, TSV-to-table, safe HTML-to-Markdown),
+    `strict_markdown.rs`, `table_model.rs`, and `update.rs` (monotonic version
+    parsing and repo URL prefix validation).
 
 ### `crates/marksi-render` (unit tests + `tests/render_suite.rs`)
 
@@ -128,40 +145,51 @@ A change is deliverable only when all of these are true:
 - `exports_valid_multipage_pdf_and_bounded_png`: verifies multi-page `%PDF-1.`
   output terminating with `%%EOF` from `pdf-writer` and valid `\x89PNG` output
   from `resvg` + `image`.
+- `pdf_font_tests.rs`: `embeds_subset_cjk_truetype_font_when_available` verifies
+  a real system TrueType font is subsetted (under 1.5 MB) and referenced as
+  Type0/CIDFontType2 with `/Identity-H`, `/CIDToGIDMap`, `/ToUnicode`,
+  `/FontFile2`, and the requested CJK codepoint (gracefully skips assertions
+  when a host has no usable system TrueType CJK font; exercised on the Windows
+  verification host); `ascii_documents_keep_type1_path_and_missing_fonts_are_rejected`
+  and `sanitizes_non_ascii_when_no_true_type_font_is_used` verify the compact
+  Type1/ASCII fallback path.
+- `math.rs` / render suite on `latex-rust 4.0.2`: verifies SVG and RGBA output,
+  malformed-TeX graceful errors, Mermaid diagrams, and empty-diagram errors.
 - `highlight.rs`: unit coverage for HTML escaping and syntax token spans.
 
-### `crates/marksi-app` (10 headless `#[gpui::test]` UI integration tests)
+### `crates/marksi-app` (headless `#[gpui::test]` UI fidelity suite)
 
-All 10 tests in `crates/marksi-app/src/ui_tests.rs` execute against a real
-GPUI `TestAppContext` / `VisualTestContext` with `StudioApp`:
+Headless GPUI integration tests in `crates/marksi-app/src/ui_tests.rs` execute
+against a real GPUI `TestAppContext` / `VisualTestContext` and assert parity
+with the original MarkSI UI specification:
 
-1. `ui_1_studio_window_boots_with_welcome_doc_and_sidebar`: default 1 tab,
-   `ViewMode::LivePreview`, open sidebar, and welcome content.
-2. `ui_2_cjk_ime_preedit_commit_and_chinese_smart_quotes`: real
-   `EntityInputHandler` marked preedit (`replace_and_mark_text_in_range`) →
-   commit (`replace_text_in_range`) for CJK text followed by Chinese smart
-   quotes (`他说你好“世界”`).
-3. `ui_3_three_mode_view_switch_preserves_scroll_anchor_line`: jumping to line
-   18 and switching `LivePreview` → `Source` → `Reading` → `LivePreview`
-   preserves `scroll_anchor_line == 18`.
-4. `ui_4_multi_tabs_dirty_tracking_and_split_view_toggle`: creating tabs,
-   marking dirty state, toggling Split View secondary pane, and closing tabs.
-5. `ui_5_visual_table_cell_edit_row_insert_alignment_and_undo`: inline CJK
-   cell edit, row insertion, column alignment cycling, Markdown write-back, and
-   multi-step Undo restoration.
-6. `ui_6_slash_command_filter_and_block_insertion`: `/merm` slash trigger
-   filtering and inserting a fenced Mermaid block.
-7. `ui_7_wikilinks_backlinks_unlinked_mention_conversion_and_tags`: workspace
-   indexing, hierarchical `#core/rust` tags, unlinked mention detection,
-   1-click conversion to `[[Architecture]]`, and `[[WikiLink]]` navigation.
-8. `ui_8_gallery_scan_orphan_filter_and_link_rewriting_rename`: gallery scan,
-   `GalleryFilter::Orphan` filtering, and `rename_gallery_image` rewriting note
-   references atomically.
-9. `ui_9_command_palette_fuzzy_filter_and_action_execution`: fuzzy filtering
-   (`gallery`, `split`) and dispatching studio actions.
-10. `ui_10_all_builtin_themes_and_safe_custom_json_theme_switch`: switching all
-    built-in palettes (`Light`, `Dark`, `Sepia`, `Contrast`) plus overriding
-    with a typed `CustomThemePalette` JSON theme.
+- **Original shell structure**: 38px title bar elements (hamburger, wordmark,
+  document title + dirty indicator, theme toggle, custom/native window
+  controls), single-row `MenuOverlay` sections (`File`, `Edit`, `Format`,
+  `View`, `Help`), exactly 3 sidebar tabs (`Files`, `Outline`, `Search`), and
+  30px status bar facts/counts.
+- **3-mode unified editor & CJK IME**: `LivePreview` default boot, switching
+  `LivePreview` ↔ `Source` ↔ `Reading` with `scroll_anchor_line` and actual
+  `ScrollHandle::set_offset` assertions (`ui_4_three_view_modes_and_scroll_anchor_preservation`),
+  real `EntityInputHandler` CJK preedit (`replace_and_mark_text_in_range`) →
+  commit (`replace_text_in_range`) followed by Chinese smart quotes, and
+  single-instance file/folder handoff routed into the running window
+  (`ui_9_handoff_opens_files_and_workspace_folders`).
+- **App unit regressions**: `tab_state` cache reuse
+  (`caches_stats_and_outline_until_revision_changes`), `markdown_parse`
+  UNC/device/remote `file://` image-source classification
+  (`image_source_classification_rejects_unc_and_remote_file_urls`), and
+  `sidebar::icons` embedded SVG validation
+  (`embedded_icons_are_valid_svg_documents`).
+- **Original dialogs & settings**: Settings groups (including ShortcutEditor
+  recording/conflict/reset and Advanced JSON settings), Quick Open (`Ctrl+P`),
+  Reopen with encoding, Export dialog profiles/options, Pandoc dialog, Local
+  history dialog, Draft recovery, Update dialog/notice, About dialog, and
+  Image lightbox.
+- **Original 4 color token palettes & custom themes**: Light (`#fbfbfa` /
+  `#2f6f62`), Dark (`#1d2024` / `#78c6b5`), Sepia (`#f4ecd8` / `#8a5a2b`),
+  High contrast (`#000000` / `#66e0ff`), System resolution, and typed JSON
+  `CustomThemePalette` overrides.
 
 ### Zero-dependency Node 22 governance suite (`scripts/__tests__/*.test.mjs`)
 
@@ -189,7 +217,8 @@ third-party npm packages across:
   MIT license, and zero copyleft dependencies across `vendor/*/Cargo.toml` and
   `THIRD_PARTY_NOTICES.md`).
 - `.github/workflows/build-test.yml`: runs Windows and Ubuntu build/test
-  matrices with Rust stable and Node.js 22 (`npm test`, `cargo fmt --check`,
+  matrices with the `rust-toolchain.toml`-pinned Rust 1.101.0 toolchain
+  (`rustup show`) and Node.js 22 (`npm test`, `cargo fmt --check`,
   `cargo test --workspace --locked`, `cargo build --release --locked`, plus
   `npm run notices:check` on Windows).
 - `.github/workflows/flatpak.yml`: builds the pure-Rust Linux release binary,
@@ -213,33 +242,76 @@ per-machine migration, `v0.71` WiX banner/welcome artwork revision, and `v0.72`
 NSIS header-slot removal). Full historical SHA-256 digests remain recorded in
 each GitHub Release's `SHA256SUMS.txt` and git history.
 
-Starting with **v0.73**, all six platform installers ship the pure-Rust + GPUI
-0.3 native binary without WebView2 or WebKitGTK runtime dependencies.
+The **v0.73** release artifacts build the pure-Rust + GPUI 0.3 native binary
+preserving the original MarkSI UI 1:1 without WebView2 or WebKitGTK runtime
+dependencies (release approved with the unperformed manual checks below
+recorded as limitations).
 
 ## Limits and manual release checks
 
 Headless `#[gpui::test]` and Rust integration suites verify core logic,
 security boundaries, rendering outputs, and GPUI view state transitions, but
 several OS-level paths cannot be fully automated in a headless CI environment
-and remain mandatory manual release checks before tagging:
+and remain mandatory manual release checks before tagging.
 
-- **Live GPU presentation**: launch the release binary interactively on Windows
-  10/11 (Direct3D 11) and Linux (Wayland and X11 + Vulkan/wgpu), checking HiDPI
-  scaling, font rendering, all five built-in themes, Split View, and custom
-  JSON theme loading.
+### Manual smoke checks performed for this v0.73 candidate (2026-12-30)
+
+On Windows 11 Pro (`10.0.26300`) with AMD Radeon graphics:
+
+- `target/release/marksi.exe --version` printed `MarkSI 0.73.0` and exited 0;
+  `--help` printed usage and exited 0.
+- Launching the release binary with a UTF-8 CJK Markdown fixture created a
+  visible top-level window and visually rendered the custom title bar, 3-tab
+  sidebar, Live Preview heading/paragraph/GFM table/code card, and 30px status
+  bar (`实时预览`, `UTF-8`, `LF`, counts) on Direct3D 11 without crashing.
+- Single-instance handoff: launching a second process with another Markdown
+  file exited 0 and the primary window title changed from `smoke-a.md — MarkSI`
+  to `smoke-b.md — MarkSI`; launching a second process with a workspace folder
+  exited 0 while the primary window stayed alive.
+- After replacing the sidebar glyphs with embedded SVG icons, a fresh release
+  launch and screenshot verified the `文件` tab renders the folder outline and
+  the `大纲` / `搜索` tabs render list and magnifier icons with no hollow
+  placeholder box.
+
+Not yet performed in this environment (remain manual before/after tagging as
+applicable): theme/view/dialog interaction sweeps, live Microsoft Pinyin
+candidate window, native `rfd` pickers, OS drag-and-drop, Recycle Bin restore,
+installer UAC/SmartScreen checks, Linux Wayland/X11 + wgpu sessions, and
+Flatpak runtime validation.
+
+The following OS-level checks remain the manual release checklist. For the
+v0.73 release, maintainer approval was given with the unperformed checks below
+recorded explicitly as limitations rather than claimed as verified:
+
+- **Live GPU presentation & visual parity**: launch the release binary
+  interactively on Windows 10/11 (Direct3D 11) and Linux (Wayland and X11 +
+  Vulkan/wgpu), verifying HiDPI scaling, font rendering, all four built-in
+  themes, custom JSON theme loading, and side-by-side parity with the README
+  screenshots across Live Preview, Source, Reading, MenuOverlay, and Settings.
 - **Native OS dialogs and shell integration**: verify `rfd` native Open File,
   Open Folder, Save As, and Export pickers; OS drag-and-drop; `open::that`
   reveal-in-folder / external link opening; and OS Recycle Bin / Trash restore
-  after deleting a workspace file or orphan gallery image.
-- **Live OS CJK IME candidate windows**: `ui_2` verifies `EntityInputHandler`
-  preedit/commit flows headlessly; real Windows Microsoft Pinyin / Wubi,
-  Japanese/Korean IMEs, and Linux IBus / Fcitx5 candidate window positioning
-  (`bounds_for_range`) remain manual release checks.
-- **Native PDF 1.7 CJK glyph limitation**: `pdf-writer` currently uses PDF
-  standard Type 1 fonts (`Helvetica`, `Helvetica-Bold`, `Courier`) and
-  transliterates non-ASCII characters via `pdf_ascii_safe`. Documents heavy in
-  CJK characters should use standalone HTML5 print-to-PDF or optional Pandoc
-  until embedded TrueType font subsetting lands in M9.
+  after deleting a workspace file.
+- **Live OS CJK IME candidate windows**: headless tests verify
+  `EntityInputHandler` preedit/commit flows; real Windows Microsoft Pinyin /
+  Wubi, Japanese/Korean IMEs, and Linux IBus / Fcitx5 candidate window
+  positioning (`bounds_for_range`) remain manual release checks.
+- **Native PDF 1.7 fonts**: non-ASCII documents now embed a subsetted TrueType
+  (`glyf`) system font as Type0/CIDFontType2 (automated tests assert the subset
+  size, font dictionaries, and CJK codepoint). Remaining limits are honest:
+  CFF/OpenType-CFF fonts (for example `NotoSansCJK` `.ttc`/`.otf`) and
+  variable-only fonts are skipped, and when no usable `glyf` font is present the
+  export falls back to Type 1 fonts with `pdf_ascii_safe` transliteration.
+  Verify visually that headers/footers, bold headings (`FillStroke`), code
+  blocks, and CJK glyph advances render correctly in a real PDF viewer on
+  Windows and Linux, and set `MARKSI_PDF_CJK_FONT` where the default font search
+  needs an override (e.g., minimal Linux containers).
+- **Large-document rendering limits**: per-revision caches avoid per-frame
+  document copies and re-parsing, but Live Preview and Reading still construct
+  all rows/blocks for the document (no viewport virtualization yet); documents
+  above 500,000 characters trigger Large File Mode and are best edited in Source
+  view. Interactive scroll/typing smoothness on multi-megabyte documents remains
+  a manual check.
 - **External Pandoc & custom export**: Pandoc is external (GPL-2.0-or-later as
   a separate program), not bundled, and may fetch remote images referenced by a
   document; verify DOCX/EPUB export and import on a fresh host with Pandoc
@@ -260,7 +332,8 @@ and remain mandatory manual release checks before tagging:
 
 No finite test suite can prove mathematical zero-defect status. The MarkSI
 delivery standard is zero known reproducible failures across all 10 automated
-gates, plus completion of the manual release checks above.
+gates, plus completion (or explicit maintainer acceptance with the gaps
+documented) of the manual release checks above.
 
 ## Bug workflow
 

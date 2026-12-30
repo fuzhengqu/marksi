@@ -9,6 +9,7 @@ use marksi_core::document::{
     Selection,
 };
 use marksi_core::gallery::{rename_gallery_asset, scan_workspace_gallery};
+use marksi_core::history::ActiveDocumentRegistry;
 use marksi_core::knowledge::KnowledgeIndex;
 use marksi_core::security::{
     generate_csprng_token, is_private_ip, is_unc_or_device_path, read_bounded_line,
@@ -363,4 +364,18 @@ fn round_trips_encodings_rope_utf16_tables_knowledge_and_gallery() {
     let (_, updated) = rename_gallery_asset(dir.path(), &used_img, "banner.png").expect("rename");
     assert_eq!(updated, 1);
     assert!(fs::read_to_string(&note_a).unwrap().contains("banner.png"));
+}
+
+#[test]
+fn global_active_document_registry_blocks_duplicate_acquires() {
+    let path = format!("/tmp/marksi-global-registry-{}.md", std::process::id());
+    let registry = ActiveDocumentRegistry::global();
+    assert!(registry.try_acquire(&path));
+    assert!(
+        !ActiveDocumentRegistry::global().try_acquire(&path),
+        "a second window must not acquire the same canonical path"
+    );
+    assert!(ActiveDocumentRegistry::global().is_open(&path));
+    ActiveDocumentRegistry::global().release(&path);
+    assert!(!ActiveDocumentRegistry::global().is_open(&path));
 }

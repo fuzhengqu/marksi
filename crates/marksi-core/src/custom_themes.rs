@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 const MAX_CUSTOM_THEMES: usize = 48;
@@ -25,6 +27,12 @@ pub struct CustomThemePalette {
     pub accent_soft: String,
     pub selection: String,
     pub danger: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SanitizedCss {
+    pub css: String,
+    pub blocked: usize,
 }
 
 pub fn list_custom_themes(themes_dir: &Path) -> Vec<CustomThemePalette> {
@@ -68,6 +76,13 @@ pub fn list_custom_themes(themes_dir: &Path) -> Vec<CustomThemePalette> {
     themes
 }
 
+pub fn find_custom_theme<'a>(
+    themes: &'a [CustomThemePalette],
+    name: &str,
+) -> Option<&'a CustomThemePalette> {
+    themes.iter().find(|theme| theme.name == name)
+}
+
 pub fn is_valid_hex(value: &str) -> bool {
     let Some(hex) = value.strip_prefix('#') else {
         return false;
@@ -90,19 +105,140 @@ pub fn is_valid_hex_palette(p: &CustomThemePalette) -> bool {
         && is_valid_hex(&p.danger)
 }
 
-/// Safely imports ONLY explicit `--token: #RRGGBB` declarations from a legacy
-/// `.css` file, completely ignoring all `@import`, `url()`, CSS escapes, or selectors.
-pub fn import_safe_legacy_css_tokens(path: &Path, css: &str) -> Option<CustomThemePalette> {
-    let mut vars: BTreeMap<String, String> = BTreeMap::new();
-    for line in css.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("--") {
-            if let Some((name, value_raw)) = rest.split_once(':') {
-                let val = value_raw.trim().trim_end_matches(';').trim();
-                if is_valid_hex(val) {
-                    vars.insert(name.trim().to_string(), val.to_string());
+/// Sanitizes custom theme CSS matching `main:src/lib/customThemes.ts`, plus
+/// decoding ASCII CSS hex escapes (e.g. `@\69mport`, `\75rl(`) first so
+/// escape-obfuscated imports/URLs/expressions are also stripped and counted.
+pub fn sanitize_custom_css(css: &str) -> SanitizedCss {
+    static RE_COMMENT: OnceLock<Regex> = OnceLock::new();
+    static RE_IMPORT: OnceLock<Regex> = OnceLock::new();
+    static RE_URL: OnceLock<Regex> = OnceLock::new();
+    static RE_QUOTED_ABS: OnceLock<Regex> = OnceLock::new();
+    static RE_EXPR: OnceLock<Regex> = OnceLock::new();
+    static RE_LEGACY_BIND: OnceLock<Regex> = OnceLock::new();
+
+    let re_comment = RE_COMMENT.get_or_init(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
+    let re_import = RE_IMPORT.get_or_init(|| Regex::new(r"(?i)@import\b[^;]*(?:;|$)").unwrap());
+    let re_url = RE_URL.get_or_init(|| {
+        Regex::new(r#"(?i)url\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)"#).unwrap()
+    });
+    let re_quoted_abs = RE_QUOTED_ABS.get_or_init(|| {
+        Regex::new(r#"(?i)"\s*(?:https?:)?//[^"]*"|'\s*(?:https?:)?//[^']*'"#).unwrap()
+    });
+    let re_expr = RE_EXPR.get_or_init(|| Regex::new(r"(?i)\bexpression\s*\(").unwrap());
+    let re_legacy_bind =
+        RE_LEGACY_BIND.get_or_init(|| Regex::new(r"(?i)(?:behavior|-moz-binding)\s*:").unwrap());
+
+    let mut blocked = 0usize;
+    let stripped = re_comment.replace_all(css, "");
+    let mut output = decode_ascii_css_escapes(&stripped);
+
+    output = re_import
+        .replace_all(&output, |_: &regex::Captures<'_>| {
+            blocked += 1;
+            ""
+        })
+        .into_owned();
+
+    output = re_url
+        .replace_all(&output, |caps: &regex::Captures<'_>| {
+            let value = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .or_else(|| caps.get(3))
+                .map(|m| m.as_str().trim())
+                .unwrap_or_default();
+            let lower = value.to_ascii_lowercase();
+            if lower.starts_with("data:") || value.starts_with('#') {
+                caps[0].to_string()
+            } else {
+                blocked += 1;
+                "none".to_string()
+            }
+        })
+        .into_owned();
+
+    output = re_quoted_abs
+        .replace_all(&output, |_: &regex::Captures<'_>| {
+            blocked += 1;
+            "\"\""
+        })
+        .into_owned();
+
+    output = re_expr
+        .replace_all(&output, |_: &regex::Captures<'_>| {
+            blocked += 1;
+            "none("
+        })
+        .into_owned();
+
+    output = re_legacy_bind
+        .replace_all(&output, |_: &regex::Captures<'_>| {
+            blocked += 1;
+            "blocked:"
+        })
+        .into_owned();
+
+    SanitizedCss {
+        css: output,
+        blocked,
+    }
+}
+
+/// Decodes CSS `\HHHHHH` escapes that map to printable ASCII characters so
+/// obfuscated attacks like `@\69mport` or `\75rl(` cannot bypass sanitization.
+fn decode_ascii_css_escapes(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_hexdigit() {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && end - start < 6 && bytes[end].is_ascii_hexdigit() {
+                end += 1;
+            }
+            if let Ok(code) = u32::from_str_radix(&input[start..end], 16) {
+                if (0x20..=0x7e).contains(&code) {
+                    out.push(char::from(code as u8));
+                    i = end;
+                    if i < bytes.len() && bytes[i] == b' ' {
+                        i += 1;
+                    }
+                    continue;
                 }
             }
+        }
+        let ch = input[i..].chars().next().expect("valid utf8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Safely imports ONLY explicit `--token: #RRGGBB` declarations from a legacy
+/// `.css` file, completely ignoring all comments, `@import`, `url()`, CSS
+/// escapes, expressions, or selectors.
+pub fn import_safe_legacy_css_tokens(path: &Path, css: &str) -> Option<CustomThemePalette> {
+    static RE_COMMENT: OnceLock<Regex> = OnceLock::new();
+    let re_comment = RE_COMMENT.get_or_init(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
+    let cleaned = re_comment.replace_all(css, "");
+
+    let mut vars: BTreeMap<String, String> = BTreeMap::new();
+    for segment in cleaned.split([';', '{', '}', '\n', '\r']) {
+        let trimmed = segment.trim();
+        let Some(rest) = trimmed.strip_prefix("--") else {
+            continue;
+        };
+        let Some((name_raw, value_raw)) = rest.split_once(':') else {
+            continue;
+        };
+        let name = name_raw.trim();
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            continue;
+        }
+        let val = value_raw.trim();
+        if is_valid_hex(val) {
+            vars.insert(name.to_string(), val.to_string());
         }
     }
     if vars.is_empty() {

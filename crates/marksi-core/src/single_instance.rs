@@ -256,7 +256,7 @@ where
         write_ack(stream, false)?;
         return Ok(());
     }
-    let path = handoff.path.filter(|path| valid_handoff_file(path));
+    let path = handoff.path.filter(|path| valid_handoff_target(path));
     write_ack(stream, true)?;
     on_open(path);
     Ok(())
@@ -273,12 +273,14 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
-fn valid_handoff_file(raw: &str) -> bool {
+/// A forwarded startup target may be a folder (workspace) or a readable text
+/// document. UNC/device paths are rejected before any filesystem probe.
+fn valid_handoff_target(raw: &str) -> bool {
     if is_unc_or_device_path(raw) {
         return false;
     }
     let path = Path::new(raw);
-    path.is_file() && is_text_file(path)
+    path.is_dir() || (path.is_file() && is_text_file(path))
 }
 
 fn write_lock(path: &Path, token: &str, port: u16) -> std::io::Result<()> {
@@ -344,5 +346,26 @@ mod tests {
         assert!(matches!(second, Claim::Secondary));
         let received = rx.recv_timeout(Duration::from_secs(2)).expect("handoff");
         assert_eq!(received.as_deref(), Some(note.to_str().expect("utf8")));
+
+        // Folder targets (workspaces) are forwarded as well.
+        let folder = dir.path().join("vault");
+        fs::create_dir_all(&folder).expect("vault");
+        let third = claim(dir.path(), Some(folder.to_str().expect("utf8")));
+        assert!(matches!(third, Claim::Secondary));
+        let received = rx.recv_timeout(Duration::from_secs(2)).expect("folder");
+        assert_eq!(received.as_deref(), Some(folder.to_str().expect("utf8")));
+    }
+
+    #[test]
+    fn rejects_unc_device_and_non_text_handoffs() {
+        assert!(!valid_handoff_target(r"\\server\share\note.md"));
+        assert!(!valid_handoff_target(r"/\server\share\note.md"));
+        assert!(!valid_handoff_target(r"\\?\C:\Windows\win.ini"));
+        assert!(!valid_handoff_target(""));
+        let dir = tempfile::tempdir().expect("tempdir");
+        let binary = dir.path().join("image.png");
+        fs::write(&binary, [0x89, b'P', b'N', b'G', 0]).expect("write png");
+        assert!(!valid_handoff_target(&binary.to_string_lossy()));
+        assert!(valid_handoff_target(&dir.path().to_string_lossy()));
     }
 }

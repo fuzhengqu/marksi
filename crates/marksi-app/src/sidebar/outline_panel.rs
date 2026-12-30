@@ -1,98 +1,128 @@
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 
 use crate::app_state::StudioApp;
-use crate::theme::StudioPalette;
+use crate::theme::{StudioPalette, FONT_MONO};
 
+/// Renders the exact Outline sidebar panel from `main:src/components/Sidebar.tsx`.
+/// Shows the `OUTLINE` heading + pill count badge, empty state copy, and indented
+/// heading items with `H1`–`H6` accent monospace markers.
 pub fn render_outline_panel(
     app: &StudioApp,
     pal: &StudioPalette,
     cx: &mut Context<StudioApp>,
 ) -> impl IntoElement {
-    let tab = app.active_tab();
-    let items = tab.outline(app.settings.strict_mode);
-    let current_line = tab.scroll_anchor_line;
-
-    // Determine active heading synced to current cursor/scroll anchor.
-    let active_idx = items.iter().rposition(|item| item.line <= current_line);
+    let items = app.doc().outline_arc(app.settings.strict_mode);
+    let count_str = items.len().to_string();
 
     div()
         .id("outline-panel")
         .size_full()
-        .p(px(10.0))
+        .overflow_y_scroll()
+        .px(px(8.0))
+        .pt(px(7.0))
+        .pb(px(18.0))
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        // Panel heading + count pill
         .child(
             div()
+                .min_h(px(26.0))
+                .px(px(8.0))
+                .pt(px(7.0))
+                .pb(px(5.0))
                 .flex()
                 .items_center()
                 .justify_between()
-                .pb(px(4.0))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(10.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(pal.fg)
-                        .child(app.t("Outline")),
+                        .text_color(pal.fg_faint)
+                        .child(app.t("Outline").to_uppercase()),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .id("outline-count")
+                        .min_w(px(18.0))
+                        .h(px(17.0))
+                        .px(px(5.0))
+                        .rounded_full()
+                        .bg(pal.hover)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(9.5))
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(pal.fg_muted)
-                        .child(format!("{}", items.len())),
+                        .child(count_str),
                 ),
         )
         .when(items.is_empty(), |el| {
             el.child(
                 div()
-                    .p(px(10.0))
-                    .text_xs()
-                    .text_color(pal.fg_muted)
-                    .child(app.t("Add headings (#, ##) to generate a live outline.")),
+                    .py(px(38.0))
+                    .px(px(22.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(9.0))
+                    .text_color(pal.fg_faint)
+                    .child(div().text_size(px(20.0)).child("H"))
+                    .child(
+                        div()
+                            .max_w(px(210.0))
+                            .text_center()
+                            .text_size(px(11.5))
+                            .child(app.t("Headings appear here as you write.")),
+                    ),
             )
         })
-        .children(items.into_iter().enumerate().map(|(idx, item)| {
-            let is_active = active_idx == Some(idx);
-            let indent = ((item.level.saturating_sub(1)) as f32) * 12.0;
-            let target_line = item.line;
-            div()
-                .id(("outline-item", idx))
-                .pl(px(8.0 + indent))
-                .pr(px(8.0))
-                .py(px(4.0))
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .bg(if is_active {
-                    pal.accent_soft
-                } else {
-                    pal.sidebar_bg
-                })
-                .hover(|s| s.bg(pal.badge_bg))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.active_tab_mut().jump_to_line(target_line);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(if item.level == 1 || is_active {
-                            FontWeight::SEMIBOLD
+        .when(!items.is_empty(), |el| {
+            el.child(
+                div()
+                    .id("outline-list")
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0))
+                    .children(items.iter().enumerate().map(|(idx, item)| {
+                        let indent = 10.0 + (item.level.saturating_sub(1) as f32) * 14.0;
+                        let target_line = item.line;
+                        let label = if item.text.trim().is_empty() {
+                            app.t("Untitled heading")
                         } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if is_active { pal.accent } else { pal.fg })
-                        .truncate()
-                        .child(item.text),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(pal.fg_muted)
-                        .child(format!("{}w", item.word_count)),
-                )
-        }))
+                            item.text.clone()
+                        };
+                        div()
+                            .id(("outline-item", idx))
+                            .w_full()
+                            .min_h(px(28.0))
+                            .pl(px(indent))
+                            .pr(px(8.0))
+                            .rounded(px(6.0))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .text_size(px(12.0))
+                            .text_color(pal.fg_muted)
+                            .hover(|s| s.bg(pal.hover).text_color(pal.fg))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                crate::editor::scroll::jump_to_line_and_scroll(this, target_line);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .w(px(14.0))
+                                    .flex_none()
+                                    .font_family(FONT_MONO)
+                                    .text_size(px(8.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.accent)
+                                    .child(format!("H{}", item.level)),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(label))
+                    })),
+            )
+        })
 }

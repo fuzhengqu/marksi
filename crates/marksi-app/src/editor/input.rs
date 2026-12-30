@@ -7,10 +7,15 @@ use gpui::{
 use marksi_core::document::Selection;
 
 use crate::app_state::StudioApp;
+use crate::editor::state::FindFocusField;
+use crate::theme::{
+    CONTENT_WIDTH_MAX, CONTENT_WIDTH_MIN, EDITOR_FONT_SIZE_MAX, EDITOR_FONT_SIZE_MIN,
+};
 
 /// Full native IME (`EntityInputHandler`) implementation for Windows TSF /
 /// Linux XIM/Wayland / macOS NSTextInputClient. Translates UTF-16 IME offsets
 /// through `DocumentBuffer` without corrupting CJK multi-byte UTF-8 boundaries.
+/// Also routes typing to the active Find/Replace field or Table cell draft when focused.
 impl EntityInputHandler for StudioApp {
     fn text_for_range(
         &mut self,
@@ -64,10 +69,34 @@ impl EntityInputHandler for StudioApp {
     }
 
     fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text() {
-            self.smart_paste_text(&text, None);
-            cx.notify();
+        let Some(text) = item.text() else {
+            return;
+        };
+        match self.editor_ui.find_focus {
+            FindFocusField::Search => {
+                let tab = self.active_tab_mut();
+                tab.find_query.push_str(&text);
+                tab.recompute_find_matches();
+                cx.notify();
+                return;
+            }
+            FindFocusField::Replace => {
+                self.active_tab_mut().replace_query.push_str(&text);
+                cx.notify();
+                return;
+            }
+            FindFocusField::None => {}
         }
+        if self.active_tab().editing_cell.is_some() {
+            if !self.settings.read_only_mode {
+                self.active_tab_mut().table_cell_draft.push_str(&text);
+                commit_table_cell_draft(self);
+                cx.notify();
+            }
+            return;
+        }
+        self.smart_paste_text(&text, None);
+        cx.notify();
     }
 
     fn replace_text_in_range(
@@ -77,9 +106,35 @@ impl EntityInputHandler for StudioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Route into active Find/Replace panel input when focused.
+        match self.editor_ui.find_focus {
+            FindFocusField::Search => {
+                let tab = self.active_tab_mut();
+                tab.find_query.push_str(new_text);
+                tab.recompute_find_matches();
+                cx.notify();
+                return;
+            }
+            FindFocusField::Replace => {
+                self.active_tab_mut().replace_query.push_str(new_text);
+                cx.notify();
+                return;
+            }
+            FindFocusField::None => {}
+        }
+
         if self.settings.read_only_mode {
             return;
         }
+
+        // Route into active inline table cell editor when focused.
+        if self.active_tab().editing_cell.is_some() {
+            self.active_tab_mut().table_cell_draft.push_str(new_text);
+            commit_table_cell_draft(self);
+            cx.notify();
+            return;
+        }
+
         // Single typed non-IME character routes through smart typing (CJK smart quotes + auto-pair).
         if range_utf16.is_none()
             && self.active_tab().marked_range.is_none()
@@ -116,7 +171,7 @@ impl EntityInputHandler for StudioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.read_only_mode {
+        if self.settings.read_only_mode && self.editor_ui.find_focus == FindFocusField::None {
             return;
         }
         let tab = self.active_tab_mut();
@@ -164,10 +219,19 @@ impl EntityInputHandler for StudioApp {
         let line_start = text[..clamped].rfind('\n').map(|i| i + 1).unwrap_or(0);
         let col_chars = text[line_start..clamped].chars().count();
 
-        let line_h = 26.0 * self.settings.zoom_level;
-        let char_w = 8.5 * self.settings.zoom_level;
-        let x = element_bounds.origin.x + px(48.0 + col_chars as f32 * char_w);
-        let y = element_bounds.origin.y + px(24.0 + line_idx as f32 * line_h);
+        let zoom = self.settings.zoom_level;
+        let base_px = (self.settings.editor_font_size as f32)
+            .clamp(EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX)
+            * zoom;
+        let line_h = base_px * 1.72;
+        let char_w = base_px * 0.54;
+        let col_w =
+            (self.settings.content_width as f32).clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX) * zoom;
+        let avail_w: f32 = element_bounds.size.width.into();
+        let left_margin = ((avail_w - col_w).max(48.0) * 0.5) + 8.0;
+
+        let x = element_bounds.origin.x + px(left_margin + col_chars as f32 * char_w);
+        let y = element_bounds.origin.y + px(48.0 * zoom + line_idx as f32 * line_h);
         Some(Bounds::new(Point::new(x, y), size(px(2.0), px(line_h))))
     }
 
@@ -178,16 +242,26 @@ impl EntityInputHandler for StudioApp {
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let bounds = self.last_editor_bounds?;
-        let line_h = 26.0 * self.settings.zoom_level;
+        let zoom = self.settings.zoom_level;
+        let base_px = (self.settings.editor_font_size as f32)
+            .clamp(EDITOR_FONT_SIZE_MIN, EDITOR_FONT_SIZE_MAX)
+            * zoom;
+        let line_h = base_px * 1.72;
+        let char_w = base_px * 0.54;
+        let col_w =
+            (self.settings.content_width as f32).clamp(CONTENT_WIDTH_MIN, CONTENT_WIDTH_MAX) * zoom;
+        let avail_w: f32 = bounds.size.width.into();
+        let left_margin = ((avail_w - col_w).max(48.0) * 0.5) + 8.0;
+
         let rel_y: f32 = (point.y - bounds.origin.y).into();
-        let target_line = ((rel_y - 24.0).max(0.0) / line_h) as usize;
+        let target_line = ((rel_y - 48.0 * zoom).max(0.0) / line_h) as usize;
         let tab = self.active_tab();
         let text = tab.buffer.text();
         let mut offset = 0usize;
         for (idx, line) in text.split('\n').enumerate() {
             if idx == target_line {
                 let rel_x: f32 = (point.x - bounds.origin.x).into();
-                let col = ((rel_x - 48.0).max(0.0) / (8.5 * self.settings.zoom_level)) as usize;
+                let col = ((rel_x - left_margin).max(0.0) / char_w) as usize;
                 let byte_in_line = line
                     .char_indices()
                     .nth(col)
@@ -199,4 +273,19 @@ impl EntityInputHandler for StudioApp {
         }
         Some(tab.buffer.byte_to_utf16(text.len()))
     }
+}
+
+/// Persists `table_cell_draft` back into the canonical GFM table Markdown.
+pub fn commit_table_cell_draft(app: &mut StudioApp) {
+    let tab = app.active_tab_mut();
+    let Some(t_idx) = tab.active_table else {
+        return;
+    };
+    let Some((row, col)) = tab.editing_cell else {
+        return;
+    };
+    let draft = tab.table_cell_draft.clone();
+    tab.mutate_table(t_idx, |table| {
+        table.set_cell(row, col, draft);
+    });
 }

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use comrak::nodes::NodeValue;
 use comrak::{parse_document, Arena, Options};
 use regex::Regex;
+use ropey::Rope;
 use serde::{Deserialize, Serialize};
 
 pub use crate::markdown_blocks::{
@@ -162,12 +163,10 @@ fn collect_plain_text<'a>(node: &'a comrak::nodes::AstNode<'a>) -> String {
     out
 }
 
-/// Computes CJK-aware word count, character count, line count, and estimated
-/// reading duration (250 words/min).
-pub fn compute_text_stats(text: &str) -> TextStats {
+fn count_words(chars: impl Iterator<Item = char>) -> usize {
     let mut words = 0usize;
     let mut in_latin_word = false;
-    for ch in text.chars() {
+    for ch in chars {
         if is_cjk_ideograph(ch) {
             words += 1;
             in_latin_word = false;
@@ -180,12 +179,10 @@ pub fn compute_text_stats(text: &str) -> TextStats {
             in_latin_word = false;
         }
     }
-    let chars = text.chars().count();
-    let lines = if text.is_empty() {
-        1
-    } else {
-        text.lines().count().max(1)
-    };
+    words
+}
+
+fn build_text_stats(words: usize, chars: usize, lines: usize) -> TextStats {
     let reading_minutes = if words == 0 {
         0
     } else {
@@ -197,6 +194,44 @@ pub fn compute_text_stats(text: &str) -> TextStats {
         lines,
         reading_minutes,
     }
+}
+
+/// Computes CJK-aware word count, character count, line count, and estimated
+/// reading duration (250 words/min).
+pub fn compute_text_stats(text: &str) -> TextStats {
+    let words = count_words(text.chars());
+    let chars = text.chars().count();
+    let lines = if text.is_empty() {
+        1
+    } else {
+        text.lines().count().max(1)
+    };
+    build_text_stats(words, chars, lines)
+}
+
+/// Same result as [`compute_text_stats`], computed directly from the Rope
+/// chunks without allocating a full `String` copy (used by the status bar).
+pub fn compute_rope_stats(rope: &Rope) -> TextStats {
+    let words = count_words(rope.chars());
+    let chars = rope.len_chars();
+    let lines = if chars == 0 {
+        1
+    } else {
+        let mut newlines = 0usize;
+        let mut ends_with_newline = false;
+        for chunk in rope.chunks() {
+            newlines += chunk.bytes().filter(|&b| b == b'\n').count();
+            if let Some(last) = chunk.chars().next_back() {
+                ends_with_newline = last == '\n';
+            }
+        }
+        if ends_with_newline {
+            newlines.max(1)
+        } else {
+            newlines + 1
+        }
+    };
+    build_text_stats(words, chars, lines)
 }
 
 fn is_cjk_ideograph(ch: char) -> bool {
@@ -335,6 +370,29 @@ mod tests {
         assert_eq!(outline[1].id, "标题-1");
         let stats = compute_text_stats("你好世界 hello world");
         assert_eq!(stats.words, 6);
+    }
+
+    #[test]
+    fn rope_stats_match_str_stats() {
+        for sample in [
+            "",
+            "a",
+            "a\n",
+            "\n",
+            "\n\n",
+            "a\nb",
+            "a\r\nb\r\n",
+            "你好 world",
+            "x\r",
+            "a\n\n",
+        ] {
+            let rope = Rope::from_str(sample);
+            assert_eq!(
+                compute_rope_stats(&rope),
+                compute_text_stats(sample),
+                "sample {sample:?}"
+            );
+        }
     }
 
     #[test]

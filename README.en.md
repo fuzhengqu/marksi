@@ -2,11 +2,11 @@
 
 [简体中文](README.md) | **English**
 
-MarkSI is a free, open-source, pure-Rust native desktop Markdown studio built on
-GPUI 0.3 (`Direct3D 11` on Windows, `Wayland`/`X11` + `wgpu` on Linux) with zero
-WebView, React, or Node.js runtime dependencies. Source, live preview, and
-reading view share one canonical Rope-backed plain-text buffer, and every
-document stays on your machine.
+MarkSI is a free, open-source native desktop Markdown editor built with pure
+Rust and GPUI 0.3 (`Direct3D 11` on Windows, `Wayland`/`X11` + `wgpu` on Linux),
+with zero WebView, React, or Node.js runtime dependencies. Source, live preview,
+and reading view share one canonical plain-text file, and every document stays
+on your machine.
 
 [Download the latest release](https://github.com/fuzhengqu/marksi/releases/latest) ·
 [Feature inventory](docs/features.md) · [Architecture](docs/architecture.md) ·
@@ -16,76 +16,68 @@ document stays on your machine.
 
 ![Live preview rendering headings, a task list, and a code block](assets/readme/en/live-preview.webp)
 
-*Live preview: headings, task lists, visual editable tables, math, and diagrams
-render in place on the canonical buffer while preserving your scroll anchor.*
+*Live preview: headings, task lists, and code blocks render in place while you
+keep editing.*
 
 ![Reading view in the dark theme showing a table, a Mermaid diagram, and a quote](assets/readme/en/reading.webp)
 
-*Reading view: pure-Rust typographic reading surface with LaTeX math, Mermaid
-diagrams, syntax highlighting, and callout alerts.*
+*Reading view in the dark theme: tables, Mermaid diagrams, and quotes, with the
+toolbar out of the way.*
 
 ![Source view showing Markdown and syntax colors](assets/readme/en/source.webp)
 
-*Source view: canonical Markdown with syntax styling, multi-cursor editing,
-optional line numbers, and native CJK IME composition.*
+*Source view: the Markdown you wrote, with syntax kept in color.*
 
 ## Why it is different
 
-- **Pure-Rust native performance**: 3-crate Rust workspace (`marksi-core`,
-  `marksi-render`, `marksi-app`) with no embedded browser process or WebView
-  memory overhead.
-- **The file is yours**: every document is a standard `.md` file on disk—no
-  accounts, no cloud lock-in, no telemetry, and no paid activation gates.
-- **Defense-in-depth security**: zero WebView DOM/IPC XSS surface; zero-click
-  Windows UNC/SMB Net-NTLMv2 credential leaks blocked before filesystem
-  syscalls; opt-in remote image fetcher hardened with DNS IP pinning, manual
-  redirect validation, a 10 MB stream cap, and magic-byte MIME / script-free
-  SVG verification; typed JSON custom themes neutralizing CSS `@import`/`url()`
-  escapes; machine-local `TrustedToolsConfig` isolation blocking shell
-  interpreters.
-- **Hardened single instance**: double-click a file or run `marksi note.md` to
-  forward it to the open window over a loopback socket protected by a 256-bit
-  OS CSPRNG token and an 8 KiB bounded reader.
-- **Offline-first rendering & export**: pure-Rust LaTeX math, Mermaid diagrams,
-  syntax highlighting, standalone CSP HTML5, native paginated PDF 1.7, and
-  high-DPI PNG export, plus optional external Pandoc for DOCX, EPUB, ODT,
-  LaTeX, and RTF.
+- **Pure-Rust native engine**: a 3-crate workspace (`marksi-core`,
+  `marksi-render`, `marksi-app`) rendered with GPUI 0.3 and zero browser-process
+  overhead, while preserving MarkSI's quiet, content-first UI and workflow 1:1.
+- **The file is yours**: a document is a `.md` file on disk, not a row in a
+  cloud project.
+- **No telemetry**: every feature works without an account, and usage data is
+  not collected.
+- **Defense-in-depth by default**: zero WebView DOM/IPC XSS surface; Windows
+  UNC/SMB credential leaks blocked before filesystem syscalls; raw HTML stays
+  inert by default and uses strict `ammonia` sanitization + CSP when opted in
+  for export; remote images stay off by default and use DNS IP pinning, manual
+  redirect checks, a 10 MB stream cap, and magic-byte MIME / script-free SVG
+  validation when enabled; custom themes use typed JSON palettes neutralizing
+  CSS `@import`/`url()` escapes; external tools live in machine-local
+  configuration with shell interpreters blocked.
+- **One instance**: double-click a file or folder, or run `marksi note.md`; the
+  open window receives it over a loopback channel protected by a 256-bit OS
+  CSPRNG token and an 8 KiB bounded reader instead of opening a duplicate
+  instance (folders open as workspaces).
+- **Export is optional**: standalone HTML, PNG, native paginated PDF 1.7, or
+  DOCX, EPUB, ODT, LaTeX, and RTF through a local Pandoc.
 
 ## Features
 
-- **Writing & editing**: unified `Source` / `Live Preview` / `Reading` views
-  preserving the scroll anchor; multi-tabs (middle-click close, dirty
-  indicator) and Split View; WYSIWYG visual editable GFM tables (inline cell
-  editing, row/column add & remove, alignment toggles, CJK display-width
-  alignment, full Undo/Redo); `/` Slash Commands and Floating Selection Bubble
-  Toolbar; native CJK IME (`EntityInputHandler`) and fixed Chinese smart quotes;
-  smart paste (URL-on-selection wrapping, TSV-to-table, sanitized HTML-to-MD);
-  focus, typewriter, and read-only modes.
-- **Resizable 5-mode sidebar**:
-  - **Files**: New Note, New Folder, Rename, Duplicate, and safe OS Recycle Bin
-    / Trash deletion, with tree and flat views.
-  - **Outline**: scroll-synced active heading highlight and per-section word
-    counts.
-  - **Search**: Unicode-safe workspace full-text search that never panics on
-    case-folding length shifts.
-  - **Knowledge**: Obsidian-style `[[WikiLinks]]`, Linked and Unlinked Backlinks
-    with 1-click linking, and hierarchical `#tag/subtag` tree.
-  - **Gallery**: workspace image inventory with pixel dimensions, file size, and
-    reference counts; `All / In Note / Orphan` filters; Lightbox zoom (50%–250%);
-    atomic link-rewriting asset rename; batch Orphan Move-to-Recycle-Bin cleanup.
-- **Extended Markdown**: CommonMark/GFM, task lists, footnotes, YAML front
-  matter, `[TOC]`, GitHub alerts, pure-Rust LaTeX math (`latex-rust` with
-  embedded STIX Two Math), pure-Rust Mermaid diagrams (`mermaid-rs-renderer`),
-  and `syntect` syntax highlighting.
-- **Export & import**: standalone CSP HTML5 (Document / Print / Minimal / Custom
-  profiles), native paginated PDF 1.7 (`pdf-writer`, paper sizes, running
-  headers/footers, bookmarks), high-DPI PNG (`resvg`), and optional external
-  Pandoc export/import.
-- **Themes & localization**: Warm Paper Light, Blue-Graphite Dark, Sepia, High
-  Contrast, System appearance following, and safe typed JSON custom themes;
-  Simplified Chinese (`简体中文`), Traditional Chinese (`繁體中文`), and
-  English; 80%–160% UI zoom; local history snapshots and per-window recovery
-  drafts.
+- **Writing**: source, live preview, and reading views; focus, typewriter, and
+  read-only modes; auto-pairing, smart punctuation (with CJK-aware smart
+  quotes), emoji completion, find and replace, multi-cursor editing, and native
+  CJK IME composition via GPUI `EntityInputHandler`.
+- **Markdown**: CommonMark/GFM, tables, task lists, footnotes, front matter,
+  `[TOC]`, alerts, pure-Rust LaTeX math (`latex-rust`), pure-Rust Mermaid
+  diagrams (`mermaid-rs-renderer`), and syntax highlighting (`syntect`).
+- **Workspace**: file tree and flat list, outline, quick open, Unicode-safe
+  full-text search; pinned files and folders; rename, duplicate, move, and OS
+  Recycle Bin / Trash delete; encoding and line endings preserved; recoverable
+  local history snapshots and per-window recovery drafts.
+- **Images**: insert, drag, paste; document-relative paths; lightbox; width and
+  height controls with contain/cover fit; inert remote placeholders with opt-in
+  hardened remote cache.
+- **Export**: standalone HTML profiles (strict CSP + hydrated SVGs), PNG
+  (`resvg`), native paginated PDF 1.7 (`pdf-writer`, embedding a subsetted
+  TrueType/CJK font for non-ASCII documents), optional Pandoc export/import;
+  copy as Markdown, HTML, or plain text.
+- **Interface**: preserves the original 38px title bar, hamburger overlay menu
+  (File / Edit / Format / View / Help), 3-tab sidebar (Files / Outline /
+  Search), and 30px status bar; Simplified Chinese, Traditional Chinese, and
+  English; light, dark, sepia, high-contrast, and system themes; typed JSON
+  custom themes (with safe legacy `.css` hex-token import), keyboard shortcut
+  customization, multiple windows, 80%–160% UI zoom, and GitHub update checks.
 
 The full inventory, including implementation status, is in
 [docs/features.md](docs/features.md).
@@ -102,8 +94,8 @@ Download the latest build from
   Traditional Chinese, and English installer UI chosen from the system language.
 - `MarkSI_<version>_x64.msi` targets enterprise deployment and installs the same
   three-language application.
-- Installs per-machine to `Program Files\MarkSI` and requires administrator
-  rights; older per-user installs migrate automatically on upgrade.
+- Installs to `Program Files\MarkSI` and requires administrator rights. Installs
+  are per-machine since 0.70; older per-user installs migrate on upgrade.
 
 **Linux**
 
@@ -118,17 +110,14 @@ WebView2 and WebKitGTK are no longer required.
 
 ## Build from source
 
-Requires Rust stable (no `npm install` needed).
-
-- **Windows**: Visual Studio Build Tools with the "Desktop development with
-  C++" workload and the Windows SDK (including `fxc.exe` for Direct3D shaders).
-- **Linux**: GPUI desktop development libraries (`build-essential`,
-  `libssl-dev`, `pkg-config`, `libxcb1-dev`, `libxkbcommon-dev`,
-  `libxkbcommon-x11-dev`, `libwayland-dev`, `libvulkan-dev`,
-  `libfontconfig1-dev`).
-- **Governance scripts (optional)**: zero-dependency Node.js 22.12+ scripts
-  power `npm test`, `npm run audit:public`, `npm run notices:check`, and
-  `npm run flatpak:check`.
+Requires Rust 1.101.0 (pinned by the repository's `rust-toolchain.toml`; no
+`npm install` needed). On Windows, install the "Desktop
+development with C++" workload in Visual Studio Build Tools and the Windows SDK
+(including `fxc.exe` for Direct3D shaders); on Linux, install GPUI desktop
+development libraries (`build-essential`, `libssl-dev`, `pkg-config`,
+`libxcb1-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, `libwayland-dev`,
+`libvulkan-dev`, `libfontconfig1-dev`). Repository governance scripts use
+zero-dependency Node.js 22.12+.
 
 ```bash
 cargo run -p marksi
@@ -141,10 +130,12 @@ cargo test --workspace
 cargo build --release --locked
 ```
 
-After installing, open a file or folder from the command line:
+After installing, open a file or folder in the running window from the command
+line:
 
 ```bash
 marksi path/to/note.md
+marksi path/to/workspace
 marksi --version
 ```
 
@@ -152,13 +143,12 @@ marksi --version
 
 Report vulnerabilities privately through
 [GitHub Security Advisories](https://github.com/fuzhengqu/marksi/security/advisories/new).
-See [SECURITY.md](SECURITY.md) for MarkSI's threat model and security controls.
+See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
 Issues and pull requests are welcome. Open an issue first for larger changes,
-and read [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) before
-submitting.
+and read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting.
 
 ## License
 
