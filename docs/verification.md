@@ -226,7 +226,8 @@ third-party npm packages across:
   `com.marksi.app` Flatpak bundle on Ubuntu, and runs sandbox `ldd` checks.
 - `.github/workflows/release-package.yml`: builds unsigned Windows (`.exe` NSIS
   and `.msi` WiX) and Linux (`.deb`, `.rpm`, `.AppImage`, `.flatpak`) packages
-  on manual dispatch or `v*` tags, normalizes artifact names, generates
+  on manual dispatch or `v*` tags (provisioning NSIS via Chocolatey when the
+  Windows runner image omits `makensis`), normalizes artifact names, generates
   per-platform `THIRD_PARTY_NOTICES.md` and combined `SHA256SUMS.txt`, and
   publishes GitHub Releases using curated notes from `docs/releases/<tag>.md`.
 
