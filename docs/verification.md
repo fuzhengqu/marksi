@@ -227,9 +227,12 @@ third-party npm packages across:
 - `.github/workflows/release-package.yml`: builds unsigned Windows (`.exe` NSIS
   and `.msi` WiX) and Linux (`.deb`, `.rpm`, `.AppImage`, `.flatpak`) packages
   on manual dispatch or `v*` tags (provisioning NSIS via Chocolatey when the
-  Windows runner image omits `makensis`), normalizes artifact names, generates
-  per-platform `THIRD_PARTY_NOTICES.md` and combined `SHA256SUMS.txt`, and
-  publishes GitHub Releases using curated notes from `docs/releases/<tag>.md`.
+  Windows runner image omits `makensis`), keeps the Explorer `open` verb under
+  a single ProgId extension so WiX does not emit duplicate `Registry` rows
+  (locally validated with WiX 3.14.1 `candle`/`light`), normalizes artifact
+  names, generates per-platform `THIRD_PARTY_NOTICES.md` and combined
+  `SHA256SUMS.txt`, and publishes GitHub Releases using curated notes from
+  `docs/releases/<tag>.md`.
 
 ## Historical release lineage (v0.41–v0.72)
 

@@ -35,27 +35,18 @@
           <Component Id="MainExecutable" Guid="B7F429C1-5C6A-47D0-89F0-62F50D87C1A2" Win64="yes">
             <File Id="MarkSIExe" Source="target\release\marksi.exe" KeyPath="yes" />
             <ProgId Id="MarkSI.Markdown" Description="Markdown Document" Icon="MarkSIExe">
+              <!-- The shell verb lives under the ProgId, once. Repeating it
+                   under every Extension emits duplicate Registry rows and
+                   makes light.exe fail with LGHT0001. -->
               <Extension Id="md" ContentType="text/markdown">
                 <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
               </Extension>
-              <Extension Id="markdown" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
-              <Extension Id="mdown" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
-              <Extension Id="mkd" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
-              <Extension Id="mdwn" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
-              <Extension Id="mmd" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
-              <Extension Id="mdx" ContentType="text/markdown">
-                <Verb Id="open" Command="Open" TargetFile="MarkSIExe" Argument='"%1"' />
-              </Extension>
+              <Extension Id="markdown" ContentType="text/markdown" />
+              <Extension Id="mdown" ContentType="text/markdown" />
+              <Extension Id="mkd" ContentType="text/markdown" />
+              <Extension Id="mdwn" ContentType="text/markdown" />
+              <Extension Id="mmd" ContentType="text/markdown" />
+              <Extension Id="mdx" ContentType="text/markdown" />
             </ProgId>
           </Component>
           <Component Id="LicenseFile" Guid="1F90C5E4-0E47-4A2C-9E0A-E38A1C7C9D14" Win64="yes">
