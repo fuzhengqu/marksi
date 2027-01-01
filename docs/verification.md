@@ -251,6 +251,32 @@ preserving the original MarkSI UI 1:1 without WebView2 or WebKitGTK runtime
 dependencies (release approved with the unperformed manual checks below
 recorded as limitations).
 
+### Published v0.73 release record (2027-01-01)
+
+GitHub Release
+[`v0.73`](https://github.com/fuzhengqu/marksi/releases/tag/v0.73) was published
+as the repository's latest release from commit
+`879b7632ef268452db5f8e8a653069c490b59478` by release workflow run
+`53068141136`. The Windows job provisioned NSIS via Chocolatey and built both
+installers; the WiX MSI source was also validated locally with WiX 3.14.1
+`candle`/`light`. Tag and `main` `Build and test`, `Publication audit`,
+`Flatpak`, and release workflow runs all passed.
+
+| Asset | Size (bytes) | SHA-256 |
+| --- | ---: | --- |
+| `MarkSI_0.73_x64-setup.exe` | 8467714 | `9d2bb7c8db91567cd1bc0a615ab072e3732875c94f71c522290432415d2f3c88` |
+| `MarkSI_0.73_x64.msi` | 12451840 | `1e9d15139208fe3efc325976ed2ef8e2a79ab1aa8997a58972efe5a348152d5a` |
+| `MarkSI_0.73_amd64.deb` | 13629918 | `701736ecd9774d786ad6d454d44cb6e584a671d7af7b3b3cc43211497d5058cb` |
+| `MarkSI-0.73-1.x86_64.rpm` | 13641594 | `5b17145b93c21f1065165fe669ce5d4622fe68b09280b717bc4e236e5a65eae1` |
+| `MarkSI_0.73_amd64.AppImage` | 17168888 | `7cbed958d6e8817a409a06378410764554f4b9f8bc274f87cee6c84c37c98b5c` |
+| `MarkSI_0.73_x86_64.flatpak` | 12257448 | `7d910f89f7fb9f38db7b1fe30b85a522f4c982ebae599c2809ff468ee0886134` |
+| `SHA256SUMS.txt` | 735 | `dac07371b083e8401f3c90d901bb24819808c626f2c941c59081b2c54e4235cd` |
+| `THIRD_PARTY_NOTICES-windows.md` | 396505 | `bd229c7eeaefa7c3ec29fbdbc0de1b3709b3abd2f3bc6b6a5a3ce819db34201f` |
+| `THIRD_PARTY_NOTICES-linux.md` | 505978 | `db0b20d466bbc137e48f31f1d4ab846310dde4f4194a3524fbf02196324bfc08` |
+
+Every digest listed in `SHA256SUMS.txt` was verified against the GitHub
+Release asset digest, and the release body matched `docs/releases/v0.73.md`.
+
 ## Limits and manual release checks
 
 Headless `#[gpui::test]` and Rust integration suites verify core logic,
